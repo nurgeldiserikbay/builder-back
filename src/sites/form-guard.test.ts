@@ -33,7 +33,8 @@ describe('form guard (spam protection without scripts)', () => {
     const [a, b] = /сколько будет (\d+) \+ (\d+)/.exec(html)!.slice(1).map(Number);
     assert.deepEqual(checkGuard(form({ [TOKEN_FIELD]: token, [ANSWER_FIELD]: String(a! + b!) }), { ...asked, now }), { ok: true });
     assert.equal((checkGuard(form({ [TOKEN_FIELD]: token, [ANSWER_FIELD]: String(a! + b! + 1) }), { ...asked, now }) as { reason: string }).reason, 'answer');
-    const forged = token.replace(/\.\d+-\d+\./, '.1-1.');
+    // Another pair than the page drew (a fixed «1-1» matched the real one when the page drew 1 + 1, 1 run in 81).
+    const forged = token.replace(/\.\d+-\d+\./, `.${a! + 1}-${b}.`);
     assert.equal((checkGuard(form({ [TOKEN_FIELD]: forged, [ANSWER_FIELD]: '2' }), { ...asked, now }) as { reason: string }).reason, 'expired');
     // The owner turned the question on after the page was opened: reload.
     assert.equal((checkGuard(form({ [TOKEN_FIELD]: issueToken({ ...options, now: now - 10_000 }) }), { ...asked, now }) as { reason: string }).reason, 'expired');
