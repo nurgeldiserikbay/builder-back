@@ -123,6 +123,14 @@ enum AccountLocale {
   en
   ru
   kk
+  zh
+  hi
+  es
+  fr
+  ar
+  bn
+  pt
+  ur
 }
 
 enum WorkspaceRole {

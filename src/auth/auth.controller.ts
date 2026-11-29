@@ -208,7 +208,7 @@ export class AuthController {
   async setLocale(@Req() request: AuthenticatedRequest, @Body() raw: unknown): Promise<void> {
     const body = objectBody(raw);
     rejectUnknown(body, ['locale']);
-    if (body.locale !== 'en' && body.locale !== 'ru' && body.locale !== 'kk') throw new BadRequestException('INVALID_LOCALE');
+    if (!isAccountLocale(body.locale)) throw new BadRequestException('INVALID_LOCALE');
     await this.auth.setLocale(request.user.id, body.locale);
   }
 

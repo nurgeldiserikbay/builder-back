@@ -26,6 +26,7 @@ describe('Project language of sites and messages', () => {
     assert.equal(contentLocale('en'), 'en');
     assert.equal(contentLocale('kk'), 'ru');
     assert.equal(contentLocale(null), 'ru');
+    assert.equal(contentLocale('ar'), 'en');
     assert.equal(inLocale('en', () => tr('Онлайн-запись')), 'Online booking');
     assert.equal(inLocale('ru', () => tr('Онлайн-запись')), 'Онлайн-запись');
     assert.equal(runWithLocale('en', () => money(1_250_000)), '12,500');

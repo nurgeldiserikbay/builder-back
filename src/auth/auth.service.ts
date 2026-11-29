@@ -1,3 +1,4 @@
+import type { AccountLocaleKey } from '../i18n/i18n.js';
 import {
   BadRequestException,
   ForbiddenException,
@@ -506,7 +507,7 @@ export class AuthService {
     return Boolean(user && (await this.verifyPassword(password, user.passwordHash)));
   }
 
-  async setLocale(userId: string, locale: 'en' | 'ru' | 'kk'): Promise<void> {
+  async setLocale(userId: string, locale: AccountLocaleKey): Promise<void> {
     await this.prisma.user.update({ where: { id: userId }, data: { locale } });
   }
 
