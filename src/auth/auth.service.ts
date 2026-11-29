@@ -1,4 +1,3 @@
-import type { AccountLocaleKey } from '../i18n/i18n.js';
 import {
   BadRequestException,
   ForbiddenException,
@@ -20,7 +19,7 @@ import { findRecoveryCode, verifyCode } from '../security/totp.js';
 import { openSecret } from '../common/secret-box.js';
 import { accountSecretKey } from '../security/account-key.js';
 import { notifyUser } from '../notifications/user-notifier.js';
-import { tr } from '../i18n/i18n.js';
+import { tr, type AccountLocaleKey } from '../i18n/i18n.js';
 
 const scrypt = (password: string, salt: Buffer, length: number, options: { N: number; r: number; p: number; maxmem: number }): Promise<Buffer> =>
   new Promise((resolve, reject) => {
