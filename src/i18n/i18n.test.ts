@@ -8,6 +8,9 @@ describe('Interface language', () => {
     assert.equal(localeFromHeader('en-GB,en;q=0.9'), 'en');
     assert.equal(localeFromHeader('ru'), 'ru');
     assert.equal(localeFromHeader(undefined), 'ru');
+    assert.equal(localeFromHeader('kk'), 'ru');
+    assert.equal(localeFromHeader('es'), 'en');
+    assert.equal(localeFromHeader('zh-CN,zh;q=0.9'), 'en');
   });
   it('translates platform texts with values and keeps Russian for Russian requests', () => {
     assert.equal(runWithLocale('en', () => tr('Начните этап «{0}». {1}', ['Цель сайта', 'x'])), 'Start the stage «Цель сайта». x');

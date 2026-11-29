@@ -7,16 +7,25 @@ import { en } from './en.js';
 export type Locale = 'ru' | 'en';
 const store = new AsyncLocalStorage<Locale>();
 
+/** Interface languages a person can choose. The platform dictionary is Russian and English for now: Kazakh gets Russian,
+ *  the others English, until their own dictionaries are added. */
+export const ACCOUNT_LOCALES = ['ru', 'en', 'kk', 'zh', 'hi', 'es', 'fr', 'ar', 'bn', 'pt', 'ur'] as const;
+export type AccountLocaleKey = (typeof ACCOUNT_LOCALES)[number];
+export const isAccountLocale = (value: unknown): value is AccountLocaleKey => typeof value === 'string' && (ACCOUNT_LOCALES as readonly string[]).includes(value);
+
+/** Russian for Russian and Kazakh (and when nothing is known), English for every other language. */
+const dictionaryFor = (code: string): Locale => (!code || code.startsWith('ru') || code.startsWith('kk') ? 'ru' : 'en');
+
 export function localeFromHeader(header: string | undefined | null): Locale {
-  const first = (header ?? '').split(',')[0]?.trim().toLowerCase() ?? '';
-  return first.startsWith('en') ? 'en' : 'ru';
+  return dictionaryFor((header ?? '').split(',')[0]?.trim().toLowerCase() ?? '');
 }
 
 export const runWithLocale = <T>(locale: Locale, work: () => T): T => store.run(locale, work);
 export const currentLocale = (): Locale => store.getStore() ?? 'ru';
 
-/** Language of a project's own pages and messages to its clients. Kazakh has no platform dictionary yet, so it gets Russian. */
-export const contentLocale = (value: string | null | undefined): Locale => (value === 'en' ? 'en' : 'ru');
+/** Language of a project's own pages and messages to its clients, or of an account's e-mails. Kazakh has no platform
+ *  dictionary yet, so it gets Russian; the other added languages get English. */
+export const contentLocale = (value: string | null | undefined): Locale => dictionaryFor((value ?? '').toLowerCase());
 
 function fill(text: string, vars?: unknown[] | Record<string, unknown>): string {
   if (!vars) return text;
