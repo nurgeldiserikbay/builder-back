@@ -4341,4 +4341,7 @@ export const en: Record<string, string> = {
   "Соберите модуль ещё раз, когда база будет доступна, или проверьте пакеты сами (npm audit).": "Build the module again when the database is available, or check the packages yourself (npm audit).",
   "Работа на этапе «{0}» в проекте «{1}» остановлена. Ваше время учтено: владельцу выставлено к оплате {2} ₸.": "Work on the «{0}» stage in the project «{1}» has stopped. Your time is counted: the owner now owes {2} ₸ for it.",
   "Вместе с этапом будет принято непроверенное время специалистов: {0} мин (вручную внесено {1} мин), к оплате добавится {2} ₸. Проверить записи можно в табеле этапа.": "Accepting the stage also accepts specialists' time nobody has reviewed: {0} min ({1} min entered by hand), adding {2} ₸ to the payments due. You can check the entries in the stage timesheet.",
+  "На балансе проекта не хватило денег, чтобы начать работу агента. Пополните баланс и запустите задачу снова.": "The project balance did not have enough money to start the agent. Top up the balance and run the task again.",
+  "Лимит расходов на ИИ по проекту не оставляет денег на работу агента. Увеличьте лимит и запустите задачу снова.": "The project's AI spending limit leaves no money for the agent. Raise the limit and run the task again.",
+  "Лимит стоимости одной задачи агента на этом сервере слишком мал для работы.": "The cost limit of one agent task on this server is too small to work.",
 };
