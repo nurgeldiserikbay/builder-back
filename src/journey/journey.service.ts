@@ -14,7 +14,7 @@ import { cardFor } from '../choices/cards.js';
 import { assertBrowserGate } from '../quality/browser-gate.js';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { WorktimeService } from './worktime.service.js';
-import { SLOT_STEPS, TIMEZONES, WEEKDAYS, templateSchedule, weekdayShort, type Schedule } from './schedule.js';
+import { SLOT_STEPS, TIMEZONES, WEEKDAYS, templateSchedule, hoursText, weekdayShort, type Schedule } from './schedule.js';
 import { capabilitiesFor, normalizeProcess, PROCESS_LIMITS } from './process.js';
 import { PHASES_VERSION, guideFor, phaseOf, phasesOf } from './phases.js';
 import { TYPE_QUESTIONS, TYPE_QUESTIONS_VERSION, hintAnswers, parseAnswers, suggestType, type TypeAnswers } from './type-suggest.js';
@@ -1334,7 +1334,7 @@ export class JourneyService {
         lines.push('', tr("## Расписание и запись"), '', tr("Часовой пояс: {0}. Шаг времени: {1} мин. Запись не позже чем за {2} ч, на {3} дн. вперёд; отмена клиентом — не позже чем за {4} ч.", [schedule.timezone, schedule.rules.slotStep, schedule.rules.minNoticeHours, schedule.rules.horizonDays, schedule.rules.cancelHours]), '');
         for (const service of schedule.services) lines.push(tr("- {0}: {1} мин", [service.name, service.minutes]));
         for (const master of schedule.masters) {
-          const days = master.week.map((day, index) => (day ? `${weekdayShort(index)} ${day.from}–${day.to}` : null)).filter(Boolean).join(', ');
+          const days = master.week.map((day, index) => (day ? `${weekdayShort(index)} ${hoursText(day)}` : null)).filter(Boolean).join(', ');
           lines.push(tr("- Мастер {0}: {1}; {2}", [master.name, master.services.length ? master.services.join(', ') : tr("все услуги"), days || tr("нет рабочих дней")]));
         }
       }

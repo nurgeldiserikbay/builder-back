@@ -56,6 +56,25 @@ ${cancel}${contacts ? `<p>${tr('Контакты:')}</p><ul>${contacts}</ul>` : 
   };
 }
 
+/** The owner cancelled the visit: the client is told, with the reason and how to book again or reach the place. */
+export function cancelEmail(input: { siteName: string; siteUrl: string; serviceName: string; startsAt: Date; timezone: string; clientName: string; reason: string | null; contacts: Array<{ label: string; value: string }> }): { subject: string; html: string } {
+  const day = localDay(input.startsAt, input.timezone);
+  const when = tr('{0} в {1}', [dayLabel(day), localClock(input.startsAt, input.timezone)]);
+  const contacts = input.contacts.map((item) => `<li>${escapeHtml(tr(item.label))}: ${escapeHtml(item.value)}</li>`).join('');
+  const site = `<a href="${escapeHtml(input.siteUrl)}/book">${escapeHtml(input.siteUrl.replace(/^https?:\/\//, ''))}</a>`;
+  return {
+    subject: tr('Запись отменена: {0}, {1}', [input.siteName, when]),
+    html: `<div style="font:16px/1.5 system-ui,sans-serif;max-width:520px">
+<p>${tr('Здравствуйте, {0}!', [escapeHtml(input.clientName)])}</p>
+<p>${tr('К сожалению, «{0}» отменил(а) вашу запись {1}: {2}.', [escapeHtml(input.siteName), `<strong>${escapeHtml(when)}</strong>`, escapeHtml(input.serviceName)])}</p>
+${input.reason ? `<p>${tr('Причина: {0}', [escapeHtml(input.reason)])}</p>` : ''}
+<p>${tr('Выбрать другое время можно на сайте: {0}.', [site])}</p>
+${contacts ? `<p>${tr('Контакты:')}</p><ul>${contacts}</ul>` : ''}
+<p style="color:#666;font-size:13px">${tr('Вы получили это письмо, потому что указали почту при записи. Больше писем не будет: адрес удалён.')}</p>
+</div>`,
+  };
+}
+
 type SiteMetaLike = { ownerContacts?: Array<{ label: string; value: string }>; booking?: { schedule: { rules: { cancelHours: number } } } } | null;
 
 /** Sends reminders that are due. Returns counts; failures are recorded on the booking, never thrown per booking. */

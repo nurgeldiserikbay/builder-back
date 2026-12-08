@@ -219,7 +219,7 @@ export function createSitesServer(prisma: PrismaClient, options: SitesServerOpti
     }
     const now = new Date();
     const horizonEnd = new Date(now.getTime() + (config.schedule.rules.horizonDays + 1) * 86_400_000);
-    const busy = await busyBetween(prisma, site.publicationId, new Date(now.getTime() - 86_400_000), horizonEnd);
+    const busy = await busyBetween(prisma, site, new Date(now.getTime() - 86_400_000), horizonEnd);
     const masterKey = master === 'any' ? null : master;
     if (query.start) {
       const free = slotsFor(config.schedule, service.name, masterKey, localDayOf(query.start, config.schedule.timezone), busy, now).some((slot) => slot.startsAt.getTime() === query.start!.getTime());

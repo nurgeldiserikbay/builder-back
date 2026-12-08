@@ -7,7 +7,7 @@ import type { AppFeatures } from './webapp.js';
 import { tr } from '../i18n/i18n.js';
 import type { Brief, MainAction } from './artifacts.js';
 import { ArtifactValidationError, stableStringify } from './artifacts.js';
-import { doable, weekdayShort, type Schedule } from './schedule.js';
+import { doable, hoursText, weekdayShort, type Schedule } from './schedule.js';
 import type { Sitemap } from './sitemap.js';
 import { tenge, type Catalog } from './products.js';
 import type { BusinessProcess, Capability } from './process.js';
@@ -326,7 +326,7 @@ function buildSitePlan(input: { projectType: string; brief: Brief | null; schedu
   const sched = schedule!;
   const services = sched.services.map((service) => `${service.name} (${minutes(service.minutes)})`).join(', ');
   const masters = sched.masters.map((master) => {
-    const days = master.week.map((day, index) => (day ? `${weekdayShort(index)} ${day.from}–${day.to}` : null)).filter(Boolean).join(', ');
+    const days = master.week.map((day, index) => (day ? `${weekdayShort(index)} ${hoursText(day)}` : null)).filter(Boolean).join(', ');
     return `${master.name}: ${doable(sched, master).map((service) => service.name).join(', ') || tr("нет услуг")}; ${days || tr("нет рабочих дней")}`;
   });
   const rules = sched.rules;

@@ -11,7 +11,8 @@ export const TIMEZONES = [
   { id: 'Europe/Moscow', label: 'Москва (UTC+3)' },
 ] as const;
 
-export interface WorkHours { from: string; to: string }
+/** A working day; breakFrom/breakTo is an optional break (lunch) inside it, when nobody can book. */
+export interface WorkHours { from: string; to: string; breakFrom?: string; breakTo?: string }
 export interface ScheduleService { name: string; minutes: number }
 export interface ScheduleMaster {
   key: string; name: string;
@@ -20,7 +21,8 @@ export interface ScheduleMaster {
   /** Monday first; null is a day off. */
   week: Array<WorkHours | null>;
 }
-export interface ScheduleRules { slotStep: number; minNoticeHours: number; horizonDays: number; cancelHours: number }
+/** bufferMinutes: a pause after every visit (cleaning, getting ready); absent in schedules made before it — no pause. */
+export interface ScheduleRules { slotStep: number; minNoticeHours: number; horizonDays: number; cancelHours: number; bufferMinutes?: number }
 export interface Schedule { timezone: string; services: ScheduleService[]; masters: ScheduleMaster[]; rules: ScheduleRules }
 
 export const defaultRules: ScheduleRules = { slotStep: 30, minNoticeHours: 2, horizonDays: 14, cancelHours: 3 };
@@ -44,6 +46,23 @@ function hhmm(value: unknown, field: string): string {
   return value;
 }
 
+/**
+ * One working day: from–to and an optional break inside it (both ends or neither, from < breakFrom < breakTo < to).
+ * Old days without a break keep exactly their two fields.
+ */
+export function workHours(raw: unknown, field: string): WorkHours {
+  if (!isRecord(raw) || Object.keys(raw).some((key) => !['from', 'to', 'breakFrom', 'breakTo'].includes(key))) throw new ArtifactValidationError(`FIELD_INVALID:${field}`);
+  const from = hhmm(raw.from, `${field}.from`);
+  const to = hhmm(raw.to, `${field}.to`);
+  if (minutesOfDay(to) <= minutesOfDay(from)) throw new ArtifactValidationError(`FIELD_INVALID:${field}`);
+  const hasBreak = (raw.breakFrom ?? null) !== null || (raw.breakTo ?? null) !== null;
+  if (!hasBreak) return { from, to };
+  const breakFrom = hhmm(raw.breakFrom, `${field}.breakFrom`);
+  const breakTo = hhmm(raw.breakTo, `${field}.breakTo`);
+  if (!(minutesOfDay(from) < minutesOfDay(breakFrom) && minutesOfDay(breakFrom) < minutesOfDay(breakTo) && minutesOfDay(breakTo) < minutesOfDay(to))) throw new ArtifactValidationError(`FIELD_INVALID:${field}.break`);
+  return { from, to, breakFrom, breakTo };
+}
+
 export function normalizeSchedule(raw: unknown): Schedule {
   if (!isRecord(raw) || !Array.isArray(raw.services) || !Array.isArray(raw.masters) || !isRecord(raw.rules)) throw new ArtifactValidationError('ARTIFACT_INVALID');
   const timezone = typeof raw.timezone === 'string' && TIMEZONES.some((zone) => zone.id === raw.timezone) ? raw.timezone : null;
@@ -63,14 +82,7 @@ export function normalizeSchedule(raw: unknown): Schedule {
     const key = typeof item.key === 'string' && /^[a-z0-9]{2,12}$/.test(item.key) ? item.key : null;
     if (!key || keys.has(key)) throw new ArtifactValidationError(`FIELD_INVALID:masters.${index}.key`);
     keys.add(key);
-    const week = item.week.map((day, dayIndex) => {
-      if (day === null) return null;
-      if (!isRecord(day)) throw new ArtifactValidationError(`FIELD_INVALID:masters.${index}.week.${dayIndex}`);
-      const from = hhmm(day.from, `masters.${index}.week.${dayIndex}.from`);
-      const to = hhmm(day.to, `masters.${index}.week.${dayIndex}.to`);
-      if (minutesOfDay(to) <= minutesOfDay(from)) throw new ArtifactValidationError(`FIELD_INVALID:masters.${index}.week.${dayIndex}`);
-      return { from, to };
-    });
+    const week = item.week.map((day, dayIndex) => (day === null ? null : workHours(day, `masters.${index}.week.${dayIndex}`)));
     const names = item.services.map((name, serviceIndex) => text(name, `masters.${index}.services.${serviceIndex}`, 80));
     return { key, name: text(item.name, `masters.${index}.name`, 60), services: [...new Set(names)].filter((name) => services.some((service) => service.name === name)), week };
   });
@@ -79,7 +91,9 @@ export function normalizeSchedule(raw: unknown): Schedule {
     minNoticeHours: whole(raw.rules.minNoticeHours, 'rules.minNoticeHours', 0, 72),
     horizonDays: whole(raw.rules.horizonDays, 'rules.horizonDays', 1, 60),
     cancelHours: whole(raw.rules.cancelHours, 'rules.cancelHours', 0, 72),
+    ...(raw.rules.bufferMinutes === undefined ? {} : { bufferMinutes: whole(raw.rules.bufferMinutes, 'rules.bufferMinutes', 0, 60) }),
   };
+  if ((rules.bufferMinutes ?? 0) % 5) throw new ArtifactValidationError('FIELD_INVALID:rules.bufferMinutes');
   if (!SLOT_STEPS.includes(rules.slotStep as 15)) throw new ArtifactValidationError('FIELD_INVALID:rules.slotStep');
   return { timezone, services, masters, rules };
 }
@@ -91,13 +105,22 @@ export function scheduleIssues(schedule: Schedule): Array<{ key: string; message
   for (const master of schedule.masters) {
     if (master.week.every((day) => day === null)) issues.push({ key: 'masters', message: tr("У мастера «{0}» нет рабочих дней.", [master.name]) });
     const longest = Math.max(0, ...doable(schedule, master).map((service) => service.minutes));
-    const longestDay = Math.max(0, ...master.week.map((day) => (day ? minutesOfDay(day.to) - minutesOfDay(day.from) : 0)));
+    // With a break the longest visit fits before or after it, not across it.
+    const span = (day: WorkHours) => (day.breakFrom && day.breakTo
+      ? Math.max(minutesOfDay(day.breakFrom) - minutesOfDay(day.from), minutesOfDay(day.to) - minutesOfDay(day.breakTo))
+      : minutesOfDay(day.to) - minutesOfDay(day.from));
+    const longestDay = Math.max(0, ...master.week.map((day) => (day ? span(day) : 0)));
     if (longest > longestDay && longestDay > 0) issues.push({ key: 'masters', message: tr("У мастера «{0}» рабочий день короче самой длинной услуги — на неё нельзя будет записаться.", [master.name]) });
   }
   for (const service of schedule.services) {
     if (!schedule.masters.some((master) => doable(schedule, master).includes(service))) issues.push({ key: 'services', message: tr("Услугу «{0}» не делает ни один мастер.", [service.name]) });
   }
   return issues;
+}
+
+/** «10:00–19:00» or «10:00–19:00, перерыв 13:00–14:00» — for documents and summaries. */
+export function hoursText(day: WorkHours): string {
+  return day.breakFrom && day.breakTo ? tr('{0}–{1}, перерыв {2}–{3}', [day.from, day.to, day.breakFrom, day.breakTo]) : `${day.from}–${day.to}`;
 }
 
 /** Services a master does (every service when the list is empty). */
@@ -152,28 +175,38 @@ export function localClock(date: Date, timeZone: string): string {
   return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
 }
 
+/** Taken time of one master; masterKey ALL_MASTERS — closed for everyone (the place is closed). */
 export interface Busy { masterKey: string; startsAt: Date; endsAt: Date }
+export const ALL_MASTERS = '*';
 export interface Slot { startsAt: Date; endsAt: Date; masterKeys: string[] }
 
 /** Free start times for a service on one local day; masterKey null means any master who does the service. */
-export function slotsFor(schedule: Schedule, serviceName: string, masterKey: string | null, day: string, busy: Busy[], now: Date): Slot[] {
+export function slotsFor(schedule: Schedule, serviceName: string, masterKey: string | null, day: string, busy: Busy[], now: Date, options: { ignoreNotice?: boolean } = {}): Slot[] {
   const service = schedule.services.find((item) => item.name === serviceName);
   if (!service) return [];
   const today = localDay(now, schedule.timezone);
   if (day < today || day > addDays(today, schedule.rules.horizonDays - 1)) return [];
-  const earliest = now.getTime() + schedule.rules.minNoticeHours * 3_600_000;
+  // The owner putting in a booking taken by phone may book sooner than clients can on the site, never in the past.
+  const earliest = now.getTime() + (options.ignoreNotice ? 0 : schedule.rules.minNoticeHours * 3_600_000);
+  const buffer = (schedule.rules.bufferMinutes ?? 0) * 60_000;
   const byStart = new Map<number, Slot>();
   for (const master of schedule.masters) {
     if (masterKey && master.key !== masterKey) continue;
     if (!doable(schedule, master).includes(service)) continue;
     const hours = master.week[weekdayOf(day)];
     if (!hours) continue;
-    const mine = busy.filter((item) => item.masterKey === master.key);
+    const mine = busy.filter((item) => item.masterKey === master.key || item.masterKey === ALL_MASTERS);
     for (let start = minutesOfDay(hours.from); start + service.minutes <= minutesOfDay(hours.to); start += schedule.rules.slotStep) {
+      // A visit does not run into the break.
+      if (hours.breakFrom && hours.breakTo && start < minutesOfDay(hours.breakTo) && start + service.minutes > minutesOfDay(hours.breakFrom)) continue;
       const startsAt = zonedTime(day, start, schedule.timezone);
       const endsAt = new Date(startsAt.getTime() + service.minutes * 60_000);
       if (startsAt.getTime() < earliest) continue;
-      if (mine.some((item) => item.startsAt < endsAt && item.endsAt > startsAt)) continue;
+      // The pause after a visit belongs to it: the next one starts after it, and this one ends before the next pause starts.
+      if (mine.some((item) => {
+        const pad = item.masterKey === ALL_MASTERS ? 0 : buffer;
+        return item.startsAt.getTime() < endsAt.getTime() + pad && item.endsAt.getTime() + pad > startsAt.getTime();
+      })) continue;
       const slot = byStart.get(startsAt.getTime()) ?? { startsAt, endsAt, masterKeys: [] };
       slot.masterKeys.push(master.key);
       byStart.set(startsAt.getTime(), slot);
