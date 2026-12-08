@@ -5,6 +5,7 @@ import { PublishingService } from './publishing.service.js';
 import { TelegramLinkService } from './telegram-link.service.js';
 import { MastersService } from './masters.service.js';
 import { QuickEditService } from './quick-edit.service.js';
+import { BookingAdminService } from './booking-admin.service.js';
 
 function body(value: unknown, fields: string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new BadRequestException('INVALID_REQUEST_BODY');
@@ -19,7 +20,7 @@ function slugParam(value: unknown): string {
 
 @Controller()
 export class PublishingController {
-  constructor(private readonly publishing: PublishingService, private readonly telegram: TelegramLinkService) {}
+  constructor(private readonly publishing: PublishingService, private readonly telegram: TelegramLinkService, private readonly bookingAdmin: BookingAdminService) {}
 
   @Get('projects/:projectId/publication')
   @UseGuards(AuthGuard)
@@ -136,9 +137,44 @@ export class PublishingController {
   @HttpCode(200)
   @UseGuards(AuthGuard)
   bookingStatus(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Param('bookingId') bookingId: string, @Body() raw: unknown) {
-    const status = raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).every((key) => key === 'status') ? (raw as { status?: unknown }).status : undefined;
+    const input = raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).every((key) => key === 'status' || key === 'reason') ? raw as { status?: unknown; reason?: unknown } : {};
+    const status = input.status;
     if (status !== 'cancelled_by_owner' && status !== 'done' && status !== 'no_show') throw new BadRequestException('INVALID_STATUS');
-    return this.publishing.setBookingStatus(request.user.id, projectId, bookingId, status);
+    if (input.reason !== undefined && input.reason !== null && (typeof input.reason !== 'string' || input.reason.length > 300)) throw new BadRequestException('INVALID_REASON');
+    return this.publishing.setBookingStatus(request.user.id, projectId, bookingId, status, typeof input.reason === 'string' ? input.reason : null);
+  }
+
+  /** A booking the owner took by phone or in person (owner or manager); the time is taken on the site at once. */
+  @Post('projects/:projectId/bookings')
+  @UseGuards(AuthGuard)
+  addBooking(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Body() raw: unknown) {
+    return this.bookingAdmin.addBooking(request.user.id, projectId, raw);
+  }
+
+  /** Free start times on a day for the owner's booking form (no notice period). */
+  @Get('projects/:projectId/booking-slots')
+  @UseGuards(AuthGuard)
+  bookingSlots(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Query('service') service?: string, @Query('master') master?: string, @Query('day') day?: string) {
+    return this.bookingAdmin.slots(request.user.id, projectId, { service, master, day });
+  }
+
+  /** Closed time from now on: days off, holidays, sick days — for one master or the whole place. */
+  @Get('projects/:projectId/booking-blocks')
+  @UseGuards(AuthGuard)
+  bookingBlocks(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string) {
+    return this.bookingAdmin.blocks(request.user.id, projectId);
+  }
+
+  @Post('projects/:projectId/booking-blocks')
+  @UseGuards(AuthGuard)
+  addBookingBlock(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Body() raw: unknown) {
+    return this.bookingAdmin.addBlock(request.user.id, projectId, raw);
+  }
+
+  @Delete('projects/:projectId/booking-blocks/:blockId')
+  @UseGuards(AuthGuard)
+  removeBookingBlock(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Param('blockId') blockId: string) {
+    return this.bookingAdmin.removeBlock(request.user.id, projectId, blockId);
   }
 
   @Get('projects/:projectId/orders')

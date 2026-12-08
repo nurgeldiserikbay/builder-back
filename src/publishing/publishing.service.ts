@@ -2,7 +2,9 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpExcepti
 import { assertBrowserGate } from '../quality/browser-gate.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { SiteArtifact } from '../journey/artifacts.js';
-import { emailConfig } from '../notifications/email.js';
+import { emailConfig, sendEmail } from '../notifications/email.js';
+import { cancelEmail } from '../notifications/booking-reminders.js';
+import { contentLocale, runWithLocale } from '../i18n/i18n.js';
 import { sendTestLead, type ChannelStatus } from '../notifications/lead-notifier.js';
 import { launchReadiness } from './readiness.js';
 import { projectTypes, knownStagesOf, type StageKey, definitionOf, isStageKey } from '../journey/catalog.js';
@@ -388,19 +390,46 @@ export class PublishingService {
     return reminderStatus === 'pending' ? { reminderStatus: 'skipped', clientEmail: null, cancelLinkSealed: null } : {};
   }
 
-  /** Owner marks a booking: cancel it (the time becomes free again), or after the visit — came or did not come. */
-  async setBookingStatus(userId: string, projectId: string, bookingId: string, status: 'cancelled_by_owner' | 'done' | 'no_show') {
-    await this.load(userId, projectId, true);
+  /**
+   * Owner marks a booking: cancel it (the time becomes free again), or after the visit — came or did not come.
+   * A cancelled client is told by e-mail when they left an address (kept until the reminder); otherwise the answer says
+   * whom to call, because nobody else will tell them.
+   */
+  async setBookingStatus(userId: string, projectId: string, bookingId: string, status: 'cancelled_by_owner' | 'done' | 'no_show', reason: string | null = null) {
+    const { project } = await this.load(userId, projectId, true);
     if (!isUuid(bookingId)) throw new NotFoundException('BOOKING_NOT_FOUND');
-    const booking = await this.prisma.booking.findFirst({ where: { id: bookingId, projectId }, select: { id: true, status: true, startsAt: true, reminderStatus: true } });
+    const booking = await this.prisma.booking.findFirst({ where: { id: bookingId, projectId }, select: { id: true, status: true, startsAt: true, reminderStatus: true, clientEmail: true, clientName: true, clientPhone: true, serviceName: true, timezone: true } });
     if (!booking) throw new NotFoundException('BOOKING_NOT_FOUND');
     const allowed = status === 'cancelled_by_owner' ? booking.status === 'booked' : ['booked', 'done', 'no_show'].includes(booking.status) && booking.startsAt <= new Date();
     if (!allowed) throw new ConflictException(status === 'cancelled_by_owner' ? 'BOOKING_NOT_ACTIVE' : 'BOOKING_NOT_STARTED');
+    const note = reason?.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300) || null;
     await this.prisma.$transaction([
-      this.prisma.booking.update({ where: { id: booking.id }, data: { status, ...(status === 'cancelled_by_owner' ? { cancelledAt: new Date(), ...this.dropReminder(booking.reminderStatus) } : {}) } }),
-      this.prisma.projectEvent.create({ data: { projectId, actorUserId: userId, type: 'booking_status_changed', details: { bookingId, status } } }),
+      // The client's address goes with the booking (dropReminder), whether or not the cancel e-mail is sent below.
+      this.prisma.booking.update({ where: { id: booking.id }, data: { status, ...(status === 'cancelled_by_owner' ? { cancelledAt: new Date(), ...this.dropReminder(booking.reminderStatus), clientEmail: null, cancelLinkSealed: null } : {}) } }),
+      this.prisma.projectEvent.create({ data: { projectId, actorUserId: userId, type: 'booking_status_changed', details: { bookingId, status, ...(note ? { reason: note } : {}) } } }),
     ]);
-    return this.bookings(userId, projectId, booking.startsAt.getTime() > Date.now() - 12 * 3_600_000 ? 'upcoming' : 'past');
+    let cancelNotice: { emailed: boolean; clientName: string; clientPhone: string } | null = null;
+    if (status === 'cancelled_by_owner') {
+      const emailed = booking.startsAt > new Date() && booking.clientEmail ? await this.emailCancel(project, booking, note).catch(() => false) : false;
+      cancelNotice = { emailed, clientName: booking.clientName, clientPhone: booking.clientPhone };
+    }
+    const list = await this.bookings(userId, projectId, booking.startsAt.getTime() > Date.now() - 12 * 3_600_000 ? 'upcoming' : 'past');
+    return { data: { ...list.data, cancelNotice } };
+  }
+
+  private async emailCancel(project: { name: string; publication: { slug: string; buildVersionId: string; customDomain: string | null; domainStatus: string | null } | null; id: string }, booking: { clientEmail: string | null; clientName: string; serviceName: string; startsAt: Date; timezone: string }, reason: string | null): Promise<boolean> {
+    const config = emailConfig();
+    if (!config || !booking.clientEmail || !project.publication) return false;
+    const full = await this.prisma.project.findUnique({ where: { id: project.id }, select: { locale: true } });
+    const version = await this.prisma.stageArtifactVersion.findUnique({ where: { id: project.publication.buildVersionId }, select: { content: true } });
+    const meta = (version?.content as unknown as SiteArtifact | undefined)?.meta;
+    const own = project.publication.domainStatus === 'active' && project.publication.customDomain ? `https://${project.publication.customDomain}` : null;
+    const siteUrl = (own ?? sitesConfig().urlFor(project.publication.slug)).replace(/\/$/, '');
+    const mail = runWithLocale(contentLocale(full?.locale ?? 'ru'), () => cancelEmail({
+      siteName: project.name, siteUrl, serviceName: booking.serviceName, startsAt: booking.startsAt, timezone: booking.timezone, clientName: booking.clientName, reason,
+      contacts: ((meta as { ownerContacts?: Array<{ label: string; value: string }> } | undefined)?.ownerContacts ?? []).slice(0, 4),
+    }));
+    return sendEmail(config, booking.clientEmail, mail.subject, mail.html);
   }
 
   /** Orders of the store: open ones (new, confirmed) first by time, or closed ones (done, cancelled) newest first. */

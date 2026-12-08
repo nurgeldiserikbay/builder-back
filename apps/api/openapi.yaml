@@ -1986,12 +1986,40 @@ paths:
         '200': { description: 'bookings (id, serviceName, minutes, price, masterName, startsAt, endsAt, timezone, clientName, clientPhone, comment, status booked|cancelled_by_client|cancelled_by_owner|done|no_show, telegramStatus, reminderStatus pending|sending|sent|failed|skipped|null, reminderAt, cancelledAt, createdAt), live, siteUrl, siteName, emailReminders (clients can leave an e-mail for a reminder)' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Publishing]
+      operationId: addOwnerBooking
+      summary: Owner puts in a booking taken by phone or in person
+      description: 'Owner or manager of a live booking site. The time must be free under the published schedule, closed time and other bookings; the notice clients must give does not apply. No reminder and no new-booking message. 409 BOOKING_NOT_LIVE, BOOKING_SLOT_TAKEN.'
+      x-implementation-status: implemented
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [service, start, name, phone]
+              properties:
+                service: { type: string, description: Service name as in the schedule. }
+                master: { type: string, description: 'Master key, or any.' }
+                start: { type: string, format: date-time }
+                name: { type: string, minLength: 2, maxLength: 80 }
+                phone: { type: string, maxLength: 30 }
+                comment: { type: [string, 'null'], maxLength: 300 }
+      responses:
+        '201': { description: '{ id }' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /projects/{projectId}/bookings/{bookingId}/status:
     post:
       tags: [Publishing]
       operationId: setBookingStatus
       summary: Owner cancels a booking or marks the visit
-      description: cancelled_by_owner only for an active booking (the time becomes free; a pending e-mail reminder is dropped and the address erased); done and no_show only after the start time. The client is not notified automatically — the owner calls them.
+      description: 'cancelled_by_owner only for an active booking (the time becomes free; the client e-mail and a pending reminder are erased); done and no_show only after the start time. A cancelled client who left an e-mail gets a message with the reason and a link to book again; otherwise data.cancelNotice says whom to call (emailed false, clientName, clientPhone).'
       x-implementation-status: implemented
       security: [{ sessionCookie: [] }]
       parameters:
@@ -2001,11 +2029,80 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, additionalProperties: false, required: [status], properties: { status: { type: string, enum: [cancelled_by_owner, done, no_show] } } }
+            schema: { type: object, additionalProperties: false, required: [status], properties: { status: { type: string, enum: [cancelled_by_owner, done, no_show] }, reason: { type: [string, 'null'], maxLength: 300, description: For a cancellation — told to the client in the e-mail. } } }
       responses:
-        '200': { description: Bookings list }
+        '200': { description: 'Bookings list, plus cancelNotice { emailed, clientName, clientPhone } after a cancellation (null otherwise)' }
         '400': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /projects/{projectId}/booking-slots:
+    get:
+      tags: [Publishing]
+      operationId: listOwnerBookingSlots
+      summary: Free start times on a day for the owner's booking form
+      x-implementation-status: implemented
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: service, in: query, required: true, schema: { type: string } }
+        - { name: master, in: query, required: false, schema: { type: string, default: any } }
+        - { name: day, in: query, required: false, schema: { type: string, format: date, description: Local day in the schedule zone; today by default. } }
+      responses:
+        '200': { description: '{ day, timezone, slots [{ startsAt, endsAt, masterKeys }] }' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /projects/{projectId}/booking-blocks:
+    get:
+      tags: [Publishing]
+      operationId: listBookingBlocks
+      summary: Closed time from now on (days off, holidays, sick days)
+      description: Owner or manager. Closed time applies to the site at once, without rebuilding it.
+      x-implementation-status: implemented
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: '{ live, timezone, masters [{ key, name }], services [{ name, minutes }], blocks [{ id, masterKey|null (the whole place), masterName, startsAt, endsAt, note }] }' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Publishing]
+      operationId: addBookingBlock
+      summary: Close time for one master or the whole place
+      description: Bookings already in that time are not cancelled; they come back as conflicts for the owner to call or cancel. At most 120 days at once, 200 closed stretches ahead.
+      x-implementation-status: implemented
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [from, to]
+              properties:
+                masterKey: { type: [string, 'null'], description: Null — the whole place. }
+                from: { type: string, format: date-time }
+                to: { type: string, format: date-time }
+                note: { type: [string, 'null'], maxLength: 200 }
+      responses:
+        '201': { description: '{ block, conflicts [{ id, serviceName, masterName, startsAt, clientName, clientPhone }] }' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /projects/{projectId}/booking-blocks/{blockId}:
+    delete:
+      tags: [Publishing]
+      operationId: removeBookingBlock
+      summary: Open closed time again
+      x-implementation-status: implemented
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: blockId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'The closed time list, as GET' }
+        '404': { $ref: '#/components/responses/Problem' }
   /projects/{projectId}/orders:
     get:
       tags: [Publishing]

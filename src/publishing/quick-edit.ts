@@ -1,7 +1,7 @@
 // Rules of «Изменить сайт»: a small change to a live site without walking through the stages by hand.
 import type { StageKey } from '../journey/catalog.js';
 import { CATALOG_LIMITS, type Catalog } from '../journey/products.js';
-import type { Schedule, WorkHours } from '../journey/schedule.js';
+import { workHours, type Schedule, type WorkHours } from '../journey/schedule.js';
 
 /**
  * Only stages whose sole dependent is the site build can be changed by a request in words: the change reaches the
@@ -90,8 +90,7 @@ export function checkProductEdits(raw: unknown, catalog: Catalog):
   return { ok: true, catalog: { ...catalog, products }, changes };
 }
 
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-const sameDay = (a: WorkHours | null, b: WorkHours | null) => (a === null || b === null ? a === b : a.from === b.from && a.to === b.to);
+const sameDay = (a: WorkHours | null, b: WorkHours | null) => (a === null || b === null ? a === b : a.from === b.from && a.to === b.to && (a.breakFrom ?? null) === (b.breakFrom ?? null) && (a.breakTo ?? null) === (b.breakTo ?? null));
 
 /**
  * Working hours of the masters already in the schedule: Monday first, null is a day off. Masters, services and
@@ -111,9 +110,8 @@ export function checkHoursEdits(raw: unknown, schedule: Schedule):
     const days: Array<WorkHours | null> = [];
     for (const day of week) {
       if (day === null) { days.push(null); continue; }
-      const { from, to } = (day ?? {}) as Record<string, unknown>;
-      if (!day || typeof day !== 'object' || Object.keys(day).some((field) => field !== 'from' && field !== 'to') || typeof from !== 'string' || typeof to !== 'string' || !TIME.test(from) || !TIME.test(to) || from >= to) return { ok: false, code: `QUICK_EDIT_HOURS_INVALID:${key}` };
-      days.push({ from, to });
+      // The same rules as on the stage: from–to and an optional break inside the day.
+      try { days.push(workHours(day, 'day')); } catch { return { ok: false, code: `QUICK_EDIT_HOURS_INVALID:${key}` }; }
     }
     edits.set(key, days);
   }

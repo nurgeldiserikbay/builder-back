@@ -4344,4 +4344,10 @@ export const en: Record<string, string> = {
   "На балансе проекта не хватило денег, чтобы начать работу агента. Пополните баланс и запустите задачу снова.": "The project balance did not have enough money to start the agent. Top up the balance and run the task again.",
   "Лимит расходов на ИИ по проекту не оставляет денег на работу агента. Увеличьте лимит и запустите задачу снова.": "The project's AI spending limit leaves no money for the agent. Raise the limit and run the task again.",
   "Лимит стоимости одной задачи агента на этом сервере слишком мал для работы.": "The cost limit of one agent task on this server is too small to work.",
+  "{0}–{1}, перерыв {2}–{3}": "{0}–{1}, break {2}–{3}",
+  "Запись отменена: {0}, {1}": "Booking cancelled: {0}, {1}",
+  "К сожалению, «{0}» отменил(а) вашу запись {1}: {2}.": "Unfortunately, «{0}» has cancelled your booking {1}: {2}.",
+  "Причина: {0}": "Reason: {0}",
+  "Выбрать другое время можно на сайте: {0}.": "You can choose another time on the site: {0}.",
+  "Вы получили это письмо, потому что указали почту при записи. Больше писем не будет: адрес удалён.": "You received this e-mail because you left your address when booking. There will be no more e-mails: the address has been deleted.",
 };

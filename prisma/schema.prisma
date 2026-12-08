@@ -393,6 +393,7 @@ model Project {
   @@map("projects")
   topUps            ProjectTopUp[]
   aiReservations    AiReservation[]
+  bookingBlocks     BookingBlock[]
   /// Days the next stage has to answer a change notice (1–14).
   changeResponseDays Int            @default(3) @map("change_response_days")
   /// Owner's cap on AI spending for the whole project, in tiyn; null — no cap.
@@ -1646,6 +1647,8 @@ model Booking {
   consentAt      DateTime        @map("consent_at") @db.Timestamptz(3)
   ipHash         String          @map("ip_hash") @db.VarChar(64)
   telegramStatus String          @default("pending") @map("telegram_status") @db.VarChar(20)
+  /// site — the client booked on the site; owner — the owner put in a booking taken by phone or in person.
+  source         String          @default("site") @db.VarChar(10)
   cancelledAt    DateTime?       @map("cancelled_at") @db.Timestamptz(3)
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -2741,4 +2744,22 @@ model ProjectTelegramGroup {
 
   @@index([chatId], map: "project_telegram_groups_chat_idx")
   @@map("project_telegram_groups")
+}
+
+/// Time nobody can book: a day off, a holiday, a sick day, an hour for personal matters. Set by the owner or a manager
+/// in «Записи», without rebuilding the site; the booking pages read it at once.
+model BookingBlock {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId       String   @map("project_id") @db.Uuid
+  /// The master it applies to; null — the whole place is closed.
+  masterKey       String?  @map("master_key") @db.VarChar(12)
+  startsAt        DateTime @map("starts_at") @db.Timestamptz(3)
+  endsAt          DateTime @map("ends_at") @db.Timestamptz(3)
+  note            String?  @db.VarChar(200)
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, endsAt], map: "booking_blocks_project_end_idx")
+  @@map("booking_blocks")
 }
