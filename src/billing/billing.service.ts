@@ -53,13 +53,16 @@ export class BillingService {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${walletLockKey(projectId)}))`;
       await tx.aiReservation.deleteMany({ where: { projectId, expiresAt: { lte: now } } });
-      if (await tx.aiReservation.count({ where: { projectId } })) throw new ConflictException('AI_ALREADY_RUNNING');
+      // A long run's money hold (agent, browser cases) does not stop stage requests; it only lowers the balance below.
+      if (await tx.aiReservation.count({ where: { projectId, blocking: true } })) throw new ConflictException('AI_ALREADY_RUNNING');
       // Without prices there is nothing to count against the cap.
       if (settings.priced) {
         const row = await tx.project.findUnique({ where: { id: projectId }, select: { aiSpendLimitTiyn: true } });
         if (row?.aiSpendLimitTiyn != null) {
           const spent = await tx.generationRun.aggregate({ where: { projectId, costTiyn: { not: null } }, _sum: { costTiyn: true } });
-          const cap = spendLimitState(spent._sum.costTiyn ?? 0, row.aiSpendLimitTiyn, typical);
+          // Money a running agent task or browser run may still spend counts against the cap too.
+          const held = await tx.aiReservation.aggregate({ where: { projectId, expiresAt: { gt: now } }, _sum: { amountTiyn: true } });
+          const cap = spendLimitState((spent._sum.costTiyn ?? 0) + (held._sum.amountTiyn ?? 0), row.aiSpendLimitTiyn, typical);
           if (cap.blocked) throw new HttpException({ statusCode: 402, message: 'PROJECT_SPEND_LIMIT', limit: row.aiSpendLimitTiyn / 100, spent: (spent._sum.costTiyn ?? 0) / 100 }, HttpStatus.PAYMENT_REQUIRED);
         }
       }
@@ -72,6 +75,40 @@ export class BillingService {
       }
       const hold = await tx.aiReservation.create({ data: { projectId, amountTiyn, expiresAt: new Date(now.getTime() + AI_HOLD_MS) }, select: { id: true } });
       return hold.id;
+    });
+  }
+
+  /**
+   * Before a long AI run starts its work (an agent task, browser cases): how much it may spend, and the money set aside
+   * for it until it ends. The budget is the smallest of the run's own cap, the prepaid balance left (other holds already
+   * taken out) and what is left under the owner's spending cap. Nothing left for even one typical request — the run does
+   * not start. The hold does not block stage requests, but they cannot spend the money it keeps.
+   * Returns budgetTiyn null when nothing bounds the spending (no prices, no cap); holdId null when nothing is held.
+   */
+  async holdForRun(projectId: string, input: { capTiyn: number | null; durationMs: number }, now = new Date()): Promise<{ holdId: string | null; budgetTiyn: number | null }> {
+    const settings = await billingSettings(this.prisma);
+    if (!settings.priced) return { holdId: null, budgetTiyn: input.capTiyn };
+    const prepaid = settings.mode === 'prepaid';
+    const typical = costOf({ inputTokens: DEFAULT_TOKENS.input, outputTokens: DEFAULT_TOKENS.output }, { inputPerMillionTiyn: settings.inputPerMillionTiyn, outputPerMillionTiyn: settings.outputPerMillionTiyn }) ?? 0;
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${walletLockKey(projectId)}))`;
+      await tx.aiReservation.deleteMany({ where: { projectId, expiresAt: { lte: now } } });
+      const bounds: Array<{ tiyn: number; code: string }> = [];
+      if (input.capTiyn !== null) bounds.push({ tiyn: input.capTiyn, code: 'RUN_BUDGET_TOO_LOW' });
+      const row = await tx.project.findUnique({ where: { id: projectId }, select: { aiSpendLimitTiyn: true } });
+      if (row?.aiSpendLimitTiyn != null) {
+        const spent = await tx.generationRun.aggregate({ where: { projectId, costTiyn: { not: null } }, _sum: { costTiyn: true } });
+        const held = await tx.aiReservation.aggregate({ where: { projectId, expiresAt: { gt: now } }, _sum: { amountTiyn: true } });
+        bounds.push({ tiyn: row.aiSpendLimitTiyn - (spent._sum.costTiyn ?? 0) - (held._sum.amountTiyn ?? 0), code: 'PROJECT_SPEND_LIMIT' });
+      }
+      if (prepaid) bounds.push({ tiyn: (await projectBalance(tx, projectId, settings.prepaidSince, now)).balanceTiyn, code: 'PROJECT_BALANCE_LOW' });
+      if (!bounds.length) return { holdId: null, budgetTiyn: null };
+      const tightest = bounds.reduce((min, item) => (item.tiyn < min.tiyn ? item : min));
+      const budgetTiyn = Math.max(0, tightest.tiyn);
+      if (budgetTiyn < Math.max(1, typical)) throw new ConflictException(tightest.code);
+      // With prepaid billing the money is kept from other requests; otherwise the hold only counts toward the spending cap.
+      const hold = await tx.aiReservation.create({ data: { projectId, amountTiyn: budgetTiyn, blocking: false, expiresAt: new Date(now.getTime() + input.durationMs) }, select: { id: true } });
+      return { holdId: hold.id, budgetTiyn };
     });
   }
 

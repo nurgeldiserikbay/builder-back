@@ -365,83 +365,97 @@ export class AgentRunner {
     const prompt = task.prompt as unknown as { system: string; task: string };
     if (promptDigestOf(prompt) !== task.promptDigest) { await finish({ status: 'failed', errorCode: 'AGENT_FAILED' }); return; }
     const pricing = await this.prisma.aiPricing.findUnique({ where: { id: 1 } });
-    const limits = task.limits as unknown as AgentLimits;
-    let workspace;
+    const queued = task.limits as unknown as AgentLimits;
+    // Money is checked again now that the task runs, and set aside for the whole run: the balance and the owner's cap
+    // bound what it may spend, not only the task's own cap (BillingService.holdForRun).
+    let hold: { holdId: string | null; budgetTiyn: number | null };
     try {
-      workspace = await provider.open({ lifetimeMs: limits.wallMs + 15 * 60_000, internet: true, labels: { kind: 'agent_task', task: id } });
+      hold = await new BillingService(this.prisma).holdForRun(task.projectId, { capTiyn: queued.costTiyn, durationMs: queued.wallMs + 20 * 60_000 });
     } catch (error) {
-      await finish({ status: 'failed', errorCode: error instanceof WorkspaceError ? error.code : 'SANDBOX_START_FAILED' });
+      await finish({ status: 'failed', errorCode: error instanceof HttpException ? error.message : 'AGENT_FAILED' });
       return;
     }
-    // A change starts from its base, exactly the files fixed when the task was queued: an earlier task's or the repository's.
-    if (task.baseFilesDigest) {
-      const baseFiles = (task.baseFiles
-        ?? (task.baseTaskId ? (await this.prisma.agentTask.findUnique({ where: { id: task.baseTaskId }, select: { files: true } }))?.files : null)
-        ?? []) as unknown as AgentFile[];
-      if (!baseFiles.length || filesDigestOf(baseFiles) !== task.baseFilesDigest) { await workspace.close(); await finish({ status: 'failed', errorCode: 'AGENT_BASE_CHANGED' }); return; }
+    const limits: AgentLimits = { ...queued, costTiyn: hold.budgetTiyn };
+    try {
+      let workspace;
       try {
-        for (const file of baseFiles) {
-          const folder = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
-          if (folder) await workspace.exec(`mkdir -p '${folder.replace(/'/g, `'\\''`)}'`, 20_000);
-          await workspace.write(file.path, file.content);
-        }
+        workspace = await provider.open({ lifetimeMs: limits.wallMs + 15 * 60_000, internet: true, labels: { kind: 'agent_task', task: id } });
       } catch (error) {
-        await workspace.close();
-        await finish({ status: 'failed', errorCode: error instanceof WorkspaceError ? error.code : 'SANDBOX_FAILED' });
+        await finish({ status: 'failed', errorCode: error instanceof WorkspaceError ? error.code : 'SANDBOX_START_FAILED' });
         return;
       }
-    }
-    await this.prisma.agentTask.update({ where: { id }, data: { model: model.model.slice(0, 80) } });
-    // The contracts the task was queued with (fixed in its inputs): the built application is probed against them.
-    const contract = await this.contractProbes(task.inputVersionIds);
-    const steps: AgentStep[] = [];
-    let outcome: AgentOutcome;
-    try {
-      outcome = await runWithLocale(contentLocale(task.locale), () => runAgent({
-        model, workspace, system: prompt.system, task: prompt.task, limits, contract,
-        costOf: (usage) => costOf(usage, pricing) ?? 0,
-        shouldStop: async () => (await this.prisma.agentTask.findUnique({ where: { id }, select: { stopRequested: true } }))?.stopRequested === true,
-        onStep: async (step, totals) => {
-          steps.push(step);
-          await this.prisma.agentTask.update({ where: { id }, data: { steps: steps.slice(-MAX_STEPS_STORED) as never, turns: totals.turns, costTiyn: totals.costTiyn } });
-        },
-      }));
-    } catch (error) {
-      this.logger.error(`Agent task ${id} failed: ${(error as Error).name}`);
-      await finish({ status: 'failed', model: model.model.slice(0, 80), errorCode: error instanceof WorkspaceError ? error.code : 'AGENT_FAILED', steps: steps.slice(-MAX_STEPS_STORED) as never });
+      // A change starts from its base, exactly the files fixed when the task was queued: an earlier task's or the repository's.
+      if (task.baseFilesDigest) {
+        const baseFiles = (task.baseFiles
+          ?? (task.baseTaskId ? (await this.prisma.agentTask.findUnique({ where: { id: task.baseTaskId }, select: { files: true } }))?.files : null)
+          ?? []) as unknown as AgentFile[];
+        if (!baseFiles.length || filesDigestOf(baseFiles) !== task.baseFilesDigest) { await workspace.close(); await finish({ status: 'failed', errorCode: 'AGENT_BASE_CHANGED' }); return; }
+        try {
+          for (const file of baseFiles) {
+            const folder = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
+            if (folder) await workspace.exec(`mkdir -p '${folder.replace(/'/g, `'\\''`)}'`, 20_000);
+            await workspace.write(file.path, file.content);
+          }
+        } catch (error) {
+          await workspace.close();
+          await finish({ status: 'failed', errorCode: error instanceof WorkspaceError ? error.code : 'SANDBOX_FAILED' });
+          return;
+        }
+      }
+      await this.prisma.agentTask.update({ where: { id }, data: { model: model.model.slice(0, 80) } });
+      // The contracts the task was queued with (fixed in its inputs): the built application is probed against them.
+      const contract = await this.contractProbes(task.inputVersionIds);
+      const steps: AgentStep[] = [];
+      let outcome: AgentOutcome;
+      try {
+        outcome = await runWithLocale(contentLocale(task.locale), () => runAgent({
+          model, workspace, system: prompt.system, task: prompt.task, limits, contract,
+          costOf: (usage) => costOf(usage, pricing) ?? 0,
+          shouldStop: async () => (await this.prisma.agentTask.findUnique({ where: { id }, select: { stopRequested: true } }))?.stopRequested === true,
+          onStep: async (step, totals) => {
+            steps.push(step);
+            await this.prisma.agentTask.update({ where: { id }, data: { steps: steps.slice(-MAX_STEPS_STORED) as never, turns: totals.turns, costTiyn: totals.costTiyn } });
+          },
+        }));
+      } catch (error) {
+        this.logger.error(`Agent task ${id} failed: ${(error as Error).name}`);
+        await finish({ status: 'failed', model: model.model.slice(0, 80), errorCode: error instanceof WorkspaceError ? error.code : 'AGENT_FAILED', steps: steps.slice(-MAX_STEPS_STORED) as never });
+        await workspace.close();
+        return;
+      }
       await workspace.close();
-      return;
+      // The preview is shown or not; it does not decide whether the application itself passed.
+      // The preview and the per-case report inform; the application passes on its own checks.
+      // The contract check is per module (a module-by-module build lacks later modules' operations on purpose): it informs here.
+      const main = outcome.checks.filter((check) => check.id !== 'demo' && check.id !== 'cases' && check.id !== 'contract' && check.id !== 'audit');
+      const passed = main.some((check) => check.status === 'passed') && main.every((check) => check.status === 'passed' || (check.status === 'skipped' && (check.id === 'build' || check.id === 'pwa')));
+      // start and deploy_files are part of main: an application that does not start, or cannot be launched, is not done.
+      const status = outcome.stopReason === 'stopped' ? 'stopped' : passed && outcome.stopReason === 'finished' ? 'succeeded' : 'failed';
+      const files = outcome.files;
+      await this.prisma.$transaction(async (tx) => {
+        // One task counts as one AI request toward the daily and monthly limits; its whole cost goes to the project's spending.
+        await tx.generationRun.create({ data: {
+          projectId: task.projectId, stageId: (await tx.projectStage.findFirstOrThrow({ where: { projectId: task.projectId, stageKey: 'handoff' }, select: { id: true } })).id,
+          requestedByUserId: task.requestedByUserId, provider: model.name, model: model.model, playbookVersion: `agent-${AGENT_TASK_VERSION}/${AGENT_LOOP_VERSION}`,
+          targetKey: 'agent_task', inputVersionIds: task.inputVersionIds, baseVersionId: task.sourceVersionId, status: outcome.stopReason === 'model_error' ? 'failed' : 'succeeded',
+          safeErrorCode: outcome.modelErrorCode, durationMs: Date.now() - (task.startedAt?.getTime() ?? Date.now()), source: 'app',
+          inputTokens: outcome.inputTokens || null, outputTokens: outcome.outputTokens || null, costTiyn: pricing ? outcome.costTiyn : null,
+        } });
+        await tx.agentTask.updateMany({ where: { id, status: 'running' }, data: {
+          // The model the task finished on: it differs from the start when the task moved to the reserve model.
+          status, finishedAt: new Date(), model: model.model.slice(0, 80), turns: outcome.turns, costTiyn: outcome.costTiyn, inputTokens: outcome.inputTokens, outputTokens: outcome.outputTokens,
+          steps: steps.slice(-MAX_STEPS_STORED) as never, files: files as never, demoHtml: outcome.demoHtml, demoBytes: outcome.demoHtml ? Buffer.byteLength(outcome.demoHtml) : null, filesDigest: filesDigestOf(files),
+          result: { stopReason: outcome.stopReason, report: outcome.report, checks: outcome.checks, filesTruncated: outcome.filesTruncated } as never,
+          errorCode: outcome.stopReason === 'model_error' ? outcome.modelErrorCode : null,
+        } });
+        await tx.projectEvent.create({ data: { projectId: task.projectId, actorUserId: task.requestedByUserId, type: 'agent_task_finished', stageKey: 'handoff', details: { taskId: id, status, stopReason: outcome.stopReason, turns: outcome.turns, files: files.length } } });
+        // The platform's run of the agent's tests marks the automatic cases and the plan tasks they prove (step 9a).
+        const cases = outcome.checks.find((check) => check.id === 'cases')?.cases;
+        if (cases && Object.keys(cases).length && outcome.stopReason !== 'stopped') await recordRunResults(tx, { projectId: task.projectId, agentTaskId: id, userId: task.requestedByUserId, cases });
+      });
+    } finally {
+      if (hold.holdId) await this.prisma.aiReservation.deleteMany({ where: { id: hold.holdId } }).catch(() => undefined);
     }
-    await workspace.close();
-    // The preview is shown or not; it does not decide whether the application itself passed.
-    // The preview and the per-case report inform; the application passes on its own checks.
-    // The contract check is per module (a module-by-module build lacks later modules' operations on purpose): it informs here.
-    const main = outcome.checks.filter((check) => check.id !== 'demo' && check.id !== 'cases' && check.id !== 'contract' && check.id !== 'audit');
-    const passed = main.some((check) => check.status === 'passed') && main.every((check) => check.status === 'passed' || (check.status === 'skipped' && (check.id === 'build' || check.id === 'pwa')));
-    // start and deploy_files are part of main: an application that does not start, or cannot be launched, is not done.
-    const status = outcome.stopReason === 'stopped' ? 'stopped' : passed && outcome.stopReason === 'finished' ? 'succeeded' : 'failed';
-    const files = outcome.files;
-    await this.prisma.$transaction(async (tx) => {
-      // One task counts as one AI request toward the daily and monthly limits; its whole cost goes to the project's spending.
-      await tx.generationRun.create({ data: {
-        projectId: task.projectId, stageId: (await tx.projectStage.findFirstOrThrow({ where: { projectId: task.projectId, stageKey: 'handoff' }, select: { id: true } })).id,
-        requestedByUserId: task.requestedByUserId, provider: model.name, model: model.model, playbookVersion: `agent-${AGENT_TASK_VERSION}/${AGENT_LOOP_VERSION}`,
-        targetKey: 'agent_task', inputVersionIds: task.inputVersionIds, baseVersionId: task.sourceVersionId, status: outcome.stopReason === 'model_error' ? 'failed' : 'succeeded',
-        safeErrorCode: outcome.modelErrorCode, durationMs: Date.now() - (task.startedAt?.getTime() ?? Date.now()), source: 'app',
-        inputTokens: outcome.inputTokens || null, outputTokens: outcome.outputTokens || null, costTiyn: pricing ? outcome.costTiyn : null,
-      } });
-      await tx.agentTask.updateMany({ where: { id, status: 'running' }, data: {
-        // The model the task finished on: it differs from the start when the task moved to the reserve model.
-        status, finishedAt: new Date(), model: model.model.slice(0, 80), turns: outcome.turns, costTiyn: outcome.costTiyn, inputTokens: outcome.inputTokens, outputTokens: outcome.outputTokens,
-        steps: steps.slice(-MAX_STEPS_STORED) as never, files: files as never, demoHtml: outcome.demoHtml, demoBytes: outcome.demoHtml ? Buffer.byteLength(outcome.demoHtml) : null, filesDigest: filesDigestOf(files),
-        result: { stopReason: outcome.stopReason, report: outcome.report, checks: outcome.checks, filesTruncated: outcome.filesTruncated } as never,
-        errorCode: outcome.stopReason === 'model_error' ? outcome.modelErrorCode : null,
-      } });
-      await tx.projectEvent.create({ data: { projectId: task.projectId, actorUserId: task.requestedByUserId, type: 'agent_task_finished', stageKey: 'handoff', details: { taskId: id, status, stopReason: outcome.stopReason, turns: outcome.turns, files: files.length } } });
-      // The platform's run of the agent's tests marks the automatic cases and the plan tasks they prove (step 9a).
-      const cases = outcome.checks.find((check) => check.id === 'cases')?.cases;
-      if (cases && Object.keys(cases).length && outcome.stopReason !== 'stopped') await recordRunResults(tx, { projectId: task.projectId, agentTaskId: id, userId: task.requestedByUserId, cases });
-    });
   }
 }
 

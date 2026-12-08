@@ -4339,4 +4339,6 @@ export const en: Record<string, string> = {
   "Попросите ИИ-агента обновить или заменить эти пакеты и соберите модуль заново. Принять модуль как есть можно, только объяснив почему.": "Ask the AI agent to upgrade or replace these packages and build the module again. Accepting the module as is is possible only with an explanation why.",
   "Уязвимости в пакетах последней сборки модуля не проверены: база уязвимостей npm не ответила.": "Vulnerabilities in the packages of the module's last build are not checked: the npm advisory database did not answer.",
   "Соберите модуль ещё раз, когда база будет доступна, или проверьте пакеты сами (npm audit).": "Build the module again when the database is available, or check the packages yourself (npm audit).",
+  "Работа на этапе «{0}» в проекте «{1}» остановлена. Ваше время учтено: владельцу выставлено к оплате {2} ₸.": "Work on the «{0}» stage in the project «{1}» has stopped. Your time is counted: the owner now owes {2} ₸ for it.",
+  "Вместе с этапом будет принято непроверенное время специалистов: {0} мин (вручную внесено {1} мин), к оплате добавится {2} ₸. Проверить записи можно в табеле этапа.": "Accepting the stage also accepts specialists' time nobody has reviewed: {0} min ({1} min entered by hand), adding {2} ₸ to the payments due. You can check the entries in the stage timesheet.",
 };

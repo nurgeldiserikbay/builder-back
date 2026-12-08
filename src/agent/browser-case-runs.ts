@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BillingService } from '../billing/billing.service.js';
 import { costOf } from '../budget/budget.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { contentLocale } from '../i18n/i18n.js';
@@ -67,10 +68,31 @@ export class BrowserCaseRunner {
     const cases = (version.content as unknown as TestPlan).cases.filter((item) => run.caseKeys.includes(item.key)) as BrowserCase[];
     const pricing = await this.prisma.aiPricing.findUnique({ where: { id: 1 } });
     const language = contentLocale(task.locale) === 'en' ? 'English' : task.locale === 'kk' ? 'Kazakh' : 'Russian';
+    // The run spends within the balance and the owner's cap, not only its own cap; the money is set aside until it ends.
+    let hold: { holdId: string | null; budgetTiyn: number | null };
+    try {
+      hold = await new BillingService(this.prisma).holdForRun(run.projectId, { capTiyn: MAX_COST_TIYN, durationMs: 60 * 60_000 });
+    } catch (error) {
+      await finish({ status: 'failed', errorCode: error instanceof HttpException ? error.message : 'BROWSER_CASES_FAILED' });
+      return;
+    }
+    try {
+      await this.runHeld(run, finish, { model, executablePath, task, cases, roles, pricing, language, maxCostTiyn: hold.budgetTiyn ?? MAX_COST_TIYN });
+    } finally {
+      if (hold.holdId) await this.prisma.aiReservation.deleteMany({ where: { id: hold.holdId } }).catch(() => undefined);
+    }
+  }
+
+  private async runHeld(
+    run: NonNullable<Awaited<ReturnType<PrismaService['browserCaseRun']['findUnique']>>>, finish: (data: Record<string, unknown>) => Promise<unknown>,
+    input: { model: NonNullable<ReturnType<BrowserCaseRunner['agentModel']>>; executablePath: string; task: { locale: string; demoHtml: string | null }; cases: BrowserCase[]; roles: AppFeatures['roles']; pricing: Awaited<ReturnType<PrismaService['aiPricing']['findUnique']>>; language: string; maxCostTiyn: number },
+  ): Promise<void> {
+    const { id } = run;
+    const { model, executablePath, task, cases, roles, pricing, language, maxCostTiyn } = input;
     let outcome: Awaited<ReturnType<typeof runBrowserCases>>;
     try {
       outcome = await this.run({
-        html: task.demoHtml, cases, model, language, executablePath, maxCostTiyn: MAX_COST_TIYN,
+        html: task.demoHtml!, cases, model, language, executablePath, maxCostTiyn,
         roleName: (key) => (key ? roles.find((role) => role.key === key)?.name ?? key : 'a visitor who is not signed in'),
         costOf: (usage) => costOf(usage, pricing) ?? 0,
       });
@@ -138,6 +160,9 @@ export class BrowserCaseRunsService {
     const preview = await this.prisma.agentTask.findFirst({ where: { projectId, demoBytes: { not: null } }, orderBy: { createdAt: 'desc' }, select: { id: true } });
     if (!preview) throw new NotFoundException('PREVIEW_NOT_BUILT');
     if (await this.core.remainingAiRuns(projectId) < 1) throw new HttpException('AI_DAILY_LIMIT_REACHED', HttpStatus.TOO_MANY_REQUESTS);
+    // The plan, the spending cap and the balance are checked as for any AI request before the run is queued.
+    const billing = new BillingService(this.prisma);
+    await billing.releaseAi(await billing.reserveAi(projectId));
     const run = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`browser-cases:${projectId}`}))`;
       if (await tx.browserCaseRun.count({ where: { projectId, status: { in: ACTIVE } } })) throw new ConflictException('BROWSER_CASES_RUNNING');

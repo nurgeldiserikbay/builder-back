@@ -263,7 +263,10 @@ export class TelegramBotService {
         case 'A': {
           if (!isUuid(arg)) return;
           const detail = localizeDeep((await this.journey.stage(userId, projectId, stageKey)).data, currentLocale());
-          return void this.send(ctx, tr("Принять версию {0} этапа «{1}»? {2}", [detail.current?.versionNumber ?? '', detail.stage.title, detail.stage.acceptExplanation]),
+          const pending = detail.stage.pendingTime;
+          // Accepting also accepts time nobody has reviewed: say how much before the owner taps «Да».
+          const time = pending ? `\n\n${tr("Вместе с этапом будет принято непроверенное время специалистов: {0} мин (вручную внесено {1} мин), к оплате добавится {2} ₸. Проверить записи можно в табеле этапа.", [pending.minutes, pending.manualMinutes, pending.amount])}` : '';
+          return void this.send(ctx, tr("Принять версию {0} этапа «{1}»? {2}", [detail.current?.versionNumber ?? '', detail.stage.title, detail.stage.acceptExplanation]) + time,
             [[{ text: tr("✅ Да, принять"), callback_data: `OK:${arg}` }, { text: tr("Отмена"), callback_data: `S:${stageKey}` }]]);
         }
         case 'OK': {

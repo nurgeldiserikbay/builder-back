@@ -6498,13 +6498,14 @@ paths:
               additionalProperties: false
               required: [date, minutes, note]
               properties:
-                date: { type: string, format: date-time, description: Start; not in the future and at most 14 days ago. }
+                date: { type: string, format: date-time, description: 'Start; at most 14 days ago. The entry must end by now (start + minutes not in the future). 409 TIME_ENTRY_OVERLAPS when the minutes are already counted, TIME_LIMIT_REACHED or TIME_WEEKLY_LIMIT_REACHED past the hour limits.' }
                 minutes: { type: integer, minimum: 5, maximum: 600 }
                 note: { type: string, minLength: 5, maxLength: 500 }
       responses:
         '201': { description: Timesheet }
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /projects/{projectId}/time-entries/{entryId}:
     post:
       tags: [Specialists]
@@ -9255,6 +9256,13 @@ components:
                 canImport: { type: boolean }
                 inputsReady: { type: boolean }
                 canOverrideReview: { type: boolean, description: Owner or manager may explain in writing why the stage goes on despite blocking review findings. }
+                pendingTime:
+                  description: For the owner and managers — hourly specialist time on the stage nobody has reviewed yet. Accepting the stage accepts it and adds it to the payments due. Null when there is none.
+                  type: [object, 'null']
+                  properties:
+                    minutes: { type: integer }
+                    manualMinutes: { type: integer, description: 'Of them, entered by hand.' }
+                    amount: { type: number, description: Tenge added to the payments due. }
             inputs: { type: array, items: { type: object } }
             outputs:
               description: What this stage hands over to the stages built on it (null without a version and for the build and hand-over stages). Required items not met stop acceptance and approval — 422 STAGE_OUTPUTS_MISSING with the item keys.

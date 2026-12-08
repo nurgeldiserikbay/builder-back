@@ -1,5 +1,6 @@
 import { tr } from '../i18n/i18n.js';
-import { BadRequestException, ConflictException, ForbiddenException, GoneException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, GoneException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { WorktimeService } from './worktime.service.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../database/prisma.service.js';
 import { emailConfig, sendEmail } from '../notifications/email.js';
@@ -101,7 +102,7 @@ function hashOf(raw: unknown): string | null {
 
 @Injectable()
 export class SpecialistsService {
-  constructor(private readonly prisma: PrismaService, private readonly billing: BillingService) {}
+  constructor(private readonly prisma: PrismaService, private readonly billing: BillingService, @Optional() private readonly worktime?: WorktimeService) {}
 
   private async manager(userId: string, projectId: string, stageKey?: string) {
     if (!isUuid(projectId)) throw new NotFoundException('PROJECT_NOT_FOUND');
@@ -225,11 +226,16 @@ export class SpecialistsService {
     if (!isUuid(assignmentId)) throw new NotFoundException('ASSIGNMENT_NOT_FOUND');
     const assignment = await this.prisma.stageAssignment.findFirst({ where: { id: assignmentId, projectId, status: { not: 'revoked' } }, select: { id: true, role: true, stageId: true, stage: { select: { status: true, stageKey: true } } } });
     if (!assignment) throw new NotFoundException('ASSIGNMENT_NOT_FOUND');
-    await this.prisma.$transaction(async (tx) => {
+    const worktime = this.worktime ?? new WorktimeService(this.prisma);
+    const settled = await this.prisma.$transaction(async (tx) => {
+      // Hourly time worked until now is owed even though the stage was not accepted (STAGE_WORK_MODEL §29).
+      const paid = await worktime.paymentsOnStop(tx, [assignment.id], 'revoked');
       await tx.stageAssignment.update({ where: { id: assignment.id }, data: { status: 'revoked', revokedAt: new Date(), readUntil: null } });
       if (assignment.role === 'lead' && assignment.stage.status === 'awaiting_lead') await tx.projectStage.update({ where: { id: assignment.stageId }, data: { status: 'ready' } });
       await tx.projectEvent.create({ data: { projectId, actorUserId: userId, type: 'specialist_revoked', stageKey: assignment.stage.stageKey, details: { assignmentId } } });
+      return paid;
     });
+    await worktime.notifySettled(settled);
   }
 
   private async byToken(token: string) {

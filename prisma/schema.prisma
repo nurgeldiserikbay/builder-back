@@ -1534,6 +1534,9 @@ model AiReservation {
   id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   projectId  String   @map("project_id") @db.Uuid
   amountTiyn Int      @map("amount_tiyn")
+  /// true: one AI request at a time per project (a stage request). false: money set aside for a long run (agent task,
+  /// browser cases) that does not stop other requests but keeps them from spending the same balance.
+  blocking   Boolean  @default(true)
   expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)

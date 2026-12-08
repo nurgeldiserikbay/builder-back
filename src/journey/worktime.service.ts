@@ -6,7 +6,7 @@ import { sendTelegramMessage, telegramConfig } from '../notifications/telegram.j
 import { type StageKey, definitionOf } from './catalog.js';
 import { activeProvider } from '../payments/providers.js';
 import { billingSettings } from '../payments/wallet.js';
-import { IDLE_MS, WARN_SHARE, effectiveStatus, minutesOf, plannedAmount, summarize, withoutResult, type Terms } from './worktime.js';
+import { IDLE_MS, WARN_SHARE, WORKABLE_STATUSES, effectiveStatus, minutesOf, plannedAmount, summarize, weekStartOf, withoutResult, type Terms } from './worktime.js';
 
 const managers = new Set(['owner', 'manager']);
 const termsSelect = { payKind: true, fixedAmountTiyn: true, hourlyRateTiyn: true, hourLimit: true, onlyResultTime: true } as const;
@@ -22,33 +22,48 @@ export class WorktimeService {
    * otherwise starts a new one. Stops at the hour limit. Called for heartbeats from the stage page and for actions on the stage.
    */
   async touch(assignmentId: string, action: boolean, now = new Date()): Promise<{ tracking: boolean; limitReached: boolean }> {
-    const assignment = await this.prisma.stageAssignment.findUnique({
-      where: { id: assignmentId },
-      select: { id: true, status: true, projectId: true, userId: true, limitWarnedAt: true, weeklyHourLimit: true, ...termsSelect, stage: { select: { stageKey: true } }, project: { select: { name: true, ownerUserId: true } } },
+    // One assignment at a time: two tabs or a heartbeat and an action at the same moment must not open two intervals.
+    const result = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`time:${assignmentId}`}))`;
+      const assignment = await tx.stageAssignment.findUnique({
+        where: { id: assignmentId },
+        select: { id: true, status: true, projectId: true, userId: true, limitWarnedAt: true, weeklyHourLimit: true, ...termsSelect, stage: { select: { stageKey: true } }, project: { select: { name: true, ownerUserId: true } } },
+      });
+      if (!assignment || assignment.status !== 'active') return { tracking: false, limitReached: false, warn: null };
+      const entries = await tx.timeEntry.findMany({ where: { assignmentId }, select: { startedAt: true, endedAt: true } });
+      const used = entries.reduce((sum, entry) => sum + minutesOf(entry), 0);
+      const limit = assignment.hourLimit ? assignment.hourLimit * 60 : null;
+      if (limit !== null && used >= limit) return { tracking: false, limitReached: true, warn: null };
+      if (assignment.weeklyHourLimit) {
+        const week = entries.filter((entry) => entry.startedAt >= weekStartOf(now)).reduce((sum, entry) => sum + minutesOf(entry), 0);
+        if (week >= assignment.weeklyHourLimit * 60) return { tracking: false, limitReached: true, warn: null };
+      }
+      // The newest interval of any kind: a tracked one is extended only if nothing (a manual entry) came after it, and a new
+      // interval never starts inside time already counted.
+      const last = await tx.timeEntry.findFirst({ where: { assignmentId }, orderBy: { endedAt: 'desc' }, select: { id: true, endedAt: true, source: true } });
+      if (last && last.endedAt.getTime() >= now.getTime()) return { tracking: true, limitReached: false, warn: null };
+      if (last && last.source === 'tracked' && now.getTime() - last.endedAt.getTime() <= IDLE_MS) {
+        await tx.timeEntry.update({ where: { id: last.id }, data: { endedAt: now, ...(action ? { actions: { increment: 1 } } : {}) } });
+      } else {
+        const startedAt = new Date(Math.max(now.getTime() - (action ? 0 : 60_000), last?.endedAt.getTime() ?? 0));
+        await tx.timeEntry.create({ data: { assignmentId, projectId: assignment.projectId, startedAt, endedAt: now, source: 'tracked', actions: action ? 1 : 0 } });
+      }
+      let warn: null | { title: string; projectName: string; hourLimit: number | null; recipients: string[] } = null;
+      if (limit !== null && !assignment.limitWarnedAt && used + 1 >= limit * WARN_SHARE) {
+        await tx.stageAssignment.update({ where: { id: assignmentId }, data: { limitWarnedAt: now } });
+        warn = {
+          title: definitionOf(assignment.stage.stageKey as StageKey)?.title ?? assignment.stage.stageKey, projectName: assignment.project.name, hourLimit: assignment.hourLimit,
+          recipients: [...new Set([assignment.project.ownerUserId, assignment.userId].filter((id): id is string => Boolean(id)))],
+        };
+      }
+      return { tracking: true, limitReached: false, warn };
     });
-    if (!assignment || assignment.status !== 'active') return { tracking: false, limitReached: false };
-    const entries = await this.prisma.timeEntry.findMany({ where: { assignmentId }, select: { startedAt: true, endedAt: true } });
-    const used = entries.reduce((sum, entry) => sum + minutesOf(entry), 0);
-    const limit = assignment.hourLimit ? assignment.hourLimit * 60 : null;
-    if (limit !== null && used >= limit) return { tracking: false, limitReached: true };
-    if (assignment.weeklyHourLimit) {
-      const weekStart = new Date(now); weekStart.setUTCHours(0, 0, 0, 0); weekStart.setUTCDate(weekStart.getUTCDate() - ((weekStart.getUTCDay() + 6) % 7));
-      const week = entries.filter((entry) => entry.startedAt >= weekStart).reduce((sum, entry) => sum + minutesOf(entry), 0);
-      if (week >= assignment.weeklyHourLimit * 60) return { tracking: false, limitReached: true };
+    if (result.warn) {
+      const { title, projectName, hourLimit, recipients } = result.warn;
+      const text = () => tr("На этапе «{0}» в проекте «{1}» использовано 80% лимита часов ({2} ч). Когда лимит закончится, учёт времени остановится, пока владелец его не увеличит.", [tr(title), projectName, hourLimit]);
+      for (const userId of recipients) await this.notify(userId, text);
     }
-    const last = await this.prisma.timeEntry.findFirst({ where: { assignmentId, source: 'tracked' }, orderBy: { endedAt: 'desc' }, select: { id: true, endedAt: true } });
-    if (last && now.getTime() - last.endedAt.getTime() <= IDLE_MS) {
-      await this.prisma.timeEntry.update({ where: { id: last.id }, data: { endedAt: now, ...(action ? { actions: { increment: 1 } } : {}) } });
-    } else {
-      await this.prisma.timeEntry.create({ data: { assignmentId, projectId: assignment.projectId, startedAt: new Date(now.getTime() - (action ? 0 : 60_000)), endedAt: now, source: 'tracked', actions: action ? 1 : 0 } });
-    }
-    if (limit !== null && !assignment.limitWarnedAt && used + 1 >= limit * WARN_SHARE) {
-      await this.prisma.stageAssignment.update({ where: { id: assignmentId }, data: { limitWarnedAt: now } });
-      const title = definitionOf(assignment.stage.stageKey as StageKey)?.title ?? assignment.stage.stageKey;
-      const text = () => tr("На этапе «{0}» в проекте «{1}» использовано 80% лимита часов ({2} ч). Когда лимит закончится, учёт времени остановится, пока владелец его не увеличит.", [tr(title), assignment.project.name, assignment.hourLimit]);
-      for (const userId of new Set([assignment.project.ownerUserId, assignment.userId].filter((id): id is string => Boolean(id)))) await this.notify(userId, text);
-    }
-    return { tracking: true, limitReached: false };
+    return { tracking: result.tracking, limitReached: result.limitReached };
   }
 
   private async notify(userId: string | null, text: Message) {
@@ -59,22 +74,34 @@ export class WorktimeService {
   }
 
 
-  private async activeAssignment(userId: string, projectId: string, stageKey: string) {
-    const row = await this.prisma.stageAssignment.findFirst({ where: { projectId, userId, status: 'active', stage: { stageKey } }, select: { id: true, confidentialityText: true, confidentialityAcceptedHash: true } });
+  /**
+   * The caller's active assignment on the stage, if time may be counted on it now. Tracking runs only while there is work:
+   * an active or published project and a stage not yet accepted or skipped. A manual entry for earlier work is also taken
+   * on a paused project, but not on a cancelled or archived one or a skipped stage.
+   */
+  private async activeAssignment(userId: string, projectId: string, stageKey: string, purpose: 'track' | 'manual') {
+    const row = await this.prisma.stageAssignment.findFirst({
+      where: { projectId, userId, status: 'active', stage: { stageKey } },
+      select: { id: true, confidentialityText: true, confidentialityAcceptedHash: true, stage: { select: { status: true } }, project: { select: { status: true } } },
+    });
     // Time is not counted while the stage is closed for unaccepted confidentiality terms.
-    return row && !confidentialityPending(row) ? { id: row.id } : null;
+    if (!row || confidentialityPending(row)) return null;
+    const open = purpose === 'track'
+      ? ['active', 'live'].includes(row.project.status) && WORKABLE_STATUSES.includes(row.stage.status)
+      : !['cancelled', 'archived'].includes(row.project.status) && row.stage.status !== 'skipped';
+    return open ? { id: row.id } : null;
   }
 
   /** Heartbeat from an open stage page with recent input. A no-op for anyone without an active assignment on the stage. */
   async heartbeat(userId: string, projectId: string, stageKey: string) {
-    const assignment = await this.activeAssignment(userId, projectId, stageKey);
+    const assignment = await this.activeAssignment(userId, projectId, stageKey, 'track');
     if (!assignment) return { data: { tracking: false, limitReached: false } };
     return { data: await this.touch(assignment.id, false) };
   }
 
   /** For actions made through the API (drafts, AI requests, submissions, suggestions). */
   async recordAction(userId: string, projectId: string, stageKey: string) {
-    const assignment = await this.activeAssignment(userId, projectId, stageKey);
+    const assignment = await this.activeAssignment(userId, projectId, stageKey, 'track');
     if (assignment) await this.touch(assignment.id, true);
   }
 
@@ -125,14 +152,28 @@ export class WorktimeService {
   }
 
   async addManual(userId: string, projectId: string, stageKey: string, input: { date: Date; minutes: number; note: string }) {
-    const assignment = await this.activeAssignment(userId, projectId, stageKey);
+    const assignment = await this.activeAssignment(userId, projectId, stageKey, 'manual');
     if (!assignment) throw new ForbiddenException('TIME_ENTRY_FORBIDDEN');
-    if (input.date.getTime() > Date.now() || Date.now() - input.date.getTime() > 14 * 86_400_000) throw new BadRequestException('TIME_ENTRY_DATE_INVALID');
+    const now = Date.now();
     const endsAt = new Date(input.date.getTime() + input.minutes * 60_000);
-    // The same minutes cannot be counted twice (once tracked, once entered by hand).
-    const overlap = await this.prisma.timeEntry.count({ where: { assignmentId: assignment.id, startedAt: { lt: endsAt }, endedAt: { gt: input.date } } });
-    if (overlap) throw new ConflictException('TIME_ENTRY_OVERLAPS');
-    await this.prisma.timeEntry.create({ data: { assignmentId: assignment.id, projectId, startedAt: input.date, endedAt: new Date(input.date.getTime() + input.minutes * 60_000), source: 'manual', note: input.note } });
+    // Only work already done, within the last 14 days: an entry reaching into the future would be counted again by tracking.
+    if (endsAt.getTime() > now || now - input.date.getTime() > 14 * 86_400_000) throw new BadRequestException('TIME_ENTRY_DATE_INVALID');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`time:${assignment.id}`}))`;
+      // The same minutes cannot be counted twice (once tracked, once entered by hand).
+      const overlap = await tx.timeEntry.count({ where: { assignmentId: assignment.id, startedAt: { lt: endsAt }, endedAt: { gt: input.date } } });
+      if (overlap) throw new ConflictException('TIME_ENTRY_OVERLAPS');
+      // The limits the owner set hold for hand-entered time as for tracked time.
+      const terms = await tx.stageAssignment.findUniqueOrThrow({ where: { id: assignment.id }, select: { hourLimit: true, weeklyHourLimit: true } });
+      const entries = await tx.timeEntry.findMany({ where: { assignmentId: assignment.id }, select: { startedAt: true, endedAt: true } });
+      if (terms.hourLimit && entries.reduce((sum, entry) => sum + minutesOf(entry), 0) + input.minutes > terms.hourLimit * 60) throw new ConflictException('TIME_LIMIT_REACHED');
+      if (terms.weeklyHourLimit) {
+        const from = weekStartOf(input.date); const to = new Date(from.getTime() + 7 * 86_400_000);
+        const week = entries.filter((entry) => entry.startedAt >= from && entry.startedAt < to).reduce((sum, entry) => sum + minutesOf(entry), 0);
+        if (week + input.minutes > terms.weeklyHourLimit * 60) throw new ConflictException('TIME_WEEKLY_LIMIT_REACHED');
+      }
+      await tx.timeEntry.create({ data: { assignmentId: assignment.id, projectId, startedAt: input.date, endedAt: endsAt, source: 'manual', note: input.note } });
+    });
     return this.timesheet(userId, projectId, stageKey);
   }
 
@@ -178,6 +219,61 @@ export class WorktimeService {
       if (summary.amountDueTiyn <= 0) continue;
       await tx.stagePayment.create({ data: { assignmentId: assignment.id, projectId: assignment.projectId, basis: assignment.payKind, minutes: assignment.payKind === 'hourly' ? summary.payableMinutes : null, amountTiyn: summary.amountDueTiyn, stageVersion: versionNumber } });
     }
+  }
+
+  /**
+   * Work on a stage stops without its acceptance: the stage is skipped, the specialist is removed, or the project is
+   * cancelled or archived. Hourly time worked so far is owed as at acceptance (time not reviewed counts, disputed time
+   * stays out). A fixed price is owed for an accepted result only; a specialist who disagrees opens a dispute.
+   * Call inside the transaction that ends the assignments, before their status changes. Returns the payments created.
+   */
+  async paymentsOnStop(tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0], assignmentIds: string[], reason: 'stage_skipped' | 'revoked' | 'project_closed'): Promise<Array<{ assignmentId: string; userId: string | null; amountTiyn: number; stageKey: string; projectName: string }>> {
+    const created: Array<{ assignmentId: string; userId: string | null; amountTiyn: number; stageKey: string; projectName: string }> = [];
+    const now = new Date();
+    for (const id of assignmentIds) {
+      // The same lock as time tracking: no interval is added while the time is being settled, and a second stop waits.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`time:${id}`}))`;
+      const assignment = await tx.stageAssignment.findFirst({
+        where: { id, status: 'active', payKind: 'hourly' },
+        select: { id: true, projectId: true, userId: true, ...termsSelect, timeEntries: true, stage: { select: { stageKey: true } }, project: { select: { name: true } } },
+      });
+      if (!assignment) continue;
+      await tx.timeEntry.updateMany({ where: { assignmentId: id, status: 'pending' }, data: { status: 'approved', decidedAt: now } });
+      const entries = assignment.timeEntries.map((entry) => (entry.status === 'pending' ? { ...entry, status: 'approved' } : entry));
+      const summary = summarize(entries, assignment, now);
+      if (summary.amountDueTiyn <= 0) continue;
+      await tx.stagePayment.create({ data: { assignmentId: id, projectId: assignment.projectId, basis: 'hourly', minutes: summary.payableMinutes, amountTiyn: summary.amountDueTiyn, stageVersion: null } });
+      await tx.projectEvent.create({ data: { projectId: assignment.projectId, type: 'specialist_time_settled', stageKey: assignment.stage.stageKey, details: { assignmentId: id, reason, minutes: summary.payableMinutes, amount: tenge(summary.amountDueTiyn) } } });
+      created.push({ assignmentId: id, userId: assignment.userId, amountTiyn: summary.amountDueTiyn, stageKey: assignment.stage.stageKey, projectName: assignment.project.name });
+    }
+    return created;
+  }
+
+  /** Tells each specialist what is now owed for the time they worked on a stage that stopped. */
+  async notifySettled(settled: Array<{ userId: string | null; amountTiyn: number; stageKey: string; projectName: string }>) {
+    for (const item of settled) {
+      await this.notify(item.userId, () => tr("Работа на этапе «{0}» в проекте «{1}» остановлена. Ваше время учтено: владельцу выставлено к оплате {2} ₸.", [tr(definitionOf(item.stageKey as StageKey)?.title ?? item.stageKey), item.projectName, money(item.amountTiyn)]));
+    }
+  }
+
+  /**
+   * Time on the stage nobody has reviewed yet. Accepting the stage accepts it (paymentsOnAccept), so the owner sees it
+   * first: minutes, how many of them were entered by hand, and what they add to the payments due.
+   */
+  async pendingOnStage(stageId: string): Promise<{ minutes: number; manualMinutes: number; amount: number } | null> {
+    const now = new Date();
+    const rows = await this.prisma.stageAssignment.findMany({ where: { stageId, status: 'active', payKind: 'hourly' }, select: { ...termsSelect, timeEntries: true } });
+    let minutes = 0; let manualMinutes = 0; let amountTiyn = 0;
+    for (const row of rows) {
+      const pending = row.timeEntries.filter((entry) => effectiveStatus(entry, now) === 'pending');
+      if (!pending.length) continue;
+      minutes += pending.reduce((sum, entry) => sum + minutesOf(entry), 0);
+      manualMinutes += pending.filter((entry) => entry.source === 'manual').reduce((sum, entry) => sum + minutesOf(entry), 0);
+      const before = summarize(row.timeEntries, row, now).amountDueTiyn;
+      const after = summarize(row.timeEntries.map((entry) => (entry.status === 'pending' ? { ...entry, status: 'approved' } : entry)), row, now).amountDueTiyn;
+      amountTiyn += after - before;
+    }
+    return minutes ? { minutes, manualMinutes, amount: tenge(amountTiyn) } : null;
   }
 
   /** Until payments go through the platform, the owner marks what was paid directly. */

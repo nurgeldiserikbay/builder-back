@@ -7,6 +7,17 @@ export const WARN_SHARE = 0.8;
 export type Terms = { payKind: string; fixedAmountTiyn: number | null; hourlyRateTiyn: number | null; hourLimit: number | null; onlyResultTime: boolean };
 export type Entry = { startedAt: Date; endedAt: Date; source: string; actions: number; status: string; createdAt: Date };
 
+/** Monday 00:00 UTC of the week `now` falls in: weekly hour limits count from it. */
+export function weekStartOf(now: Date): Date {
+  const start = new Date(now);
+  start.setUTCHours(0, 0, 0, 0);
+  start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
+  return start;
+}
+
+/** Stage statuses in which there is work to do, so a specialist's time on the stage is counted. */
+export const WORKABLE_STATUSES = ['ready', 'awaiting_lead', 'in_progress', 'stale', 'changes_requested', 'in_review'];
+
 export function minutesOf(entry: Pick<Entry, 'startedAt' | 'endedAt'>): number {
   return Math.max(1, Math.ceil((entry.endedAt.getTime() - entry.startedAt.getTime()) / 60_000));
 }

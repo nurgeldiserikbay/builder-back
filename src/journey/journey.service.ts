@@ -276,6 +276,8 @@ export class JourneyService {
     });
     const authorIds = [...new Set(suggestions.map((item) => item.authorUserId))];
     const authors = authorIds.length ? await this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, name: true, email: true } }) : [];
+    // Unreviewed specialist time that accepting the stage will accept too: shown next to «Принять».
+    const pendingTime = owner && stage.status !== 'approved' ? await this.worktime.pendingOnStage(stage.id) : null;
     return {
       data: {
         viewer: this.core.viewerInfo(ctx),
@@ -293,7 +295,7 @@ export class JourneyService {
           blockingComments,
           canAccept: owner && !policyActive && blockingComments === 0 && (review?.uncoveredBlocking.length ?? 0) === 0 && !missingRequired(outputs?.items ?? []).length && Boolean(stage.currentVersionId) && !changesPending && waiting.length === 0 && !techPlanOutdated
             && ['in_progress', 'stale', 'changes_requested', 'in_review'].includes(stage.status) && inputsSatisfied(ctx.route, ctx.dep, stageKey),
-          changesPending,
+          changesPending, pendingTime,
           contract: definition.contract ?? null,
           waitingBranches: waiting,
           impact: {
@@ -1130,11 +1132,19 @@ export class JourneyService {
     if (['approved', 'imported', 'skipped'].includes(stage.status)) throw new ConflictException('STAGE_ALREADY_DONE');
     if (stage.status === 'in_review') throw new ConflictException('STAGE_IN_REVIEW');
     const next = unlockDependents(ctx.route, { ...ctx.statuses, [stageKey]: 'skipped' });
-    await this.prisma.$transaction(async (tx) => {
+    const settled = await this.prisma.$transaction(async (tx) => {
       await this.core.writeStatuses(tx, ctx, next);
       await tx.projectStage.update({ where: { id: stage.id }, data: { reviewNote: reason } });
+      // Nobody works on a skipped stage any more: specialists' hourly time so far is owed, and they keep read access
+      // for the period the owner set, as after an acceptance.
+      const working = await tx.stageAssignment.findMany({ where: { stageId: stage.id, status: 'active' }, select: { id: true, readDays: true } });
+      const paid = await this.worktime.paymentsOnStop(tx, working.map((row) => row.id), 'stage_skipped');
+      const doneAt = new Date();
+      for (const row of working) await tx.stageAssignment.updateMany({ where: { id: row.id, status: 'active' }, data: { status: 'completed', completedAt: doneAt, readUntil: new Date(doneAt.getTime() + row.readDays * 86_400_000) } });
       await this.core.event(tx, projectId, userId, 'stage_skipped', key, { reason });
+      return paid;
     });
+    await this.worktime.notifySettled(settled);
     return this.journey(userId, projectId);
   }
 
@@ -1249,12 +1259,20 @@ export class JourneyService {
     const status = ({ pause: 'paused', complete: 'completed', resume: 'active', cancel: 'cancelled', archive: 'archived', unarchive: 'active' } as const)[action];
     const eventType = { pause: 'project_paused', complete: 'project_completed', resume: 'project_resumed', cancel: 'project_cancelled', archive: 'project_archived', unarchive: 'project_unarchived' }[action];
     const note = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 300) : null;
-    await this.prisma.$transaction(async (tx) => {
+    const settled = await this.prisma.$transaction(async (tx) => {
       await tx.project.update({ where: { id: projectId }, data: { status } });
-      // Specialists stop working on a cancelled or archived project. Money already due to them is not touched.
-      if (action === 'archive' || action === 'cancel') await tx.stageAssignment.updateMany({ where: { projectId, status: { in: ['invited', 'active'] } }, data: { status: 'revoked', revokedAt: new Date() } });
+      // Specialists stop working on a cancelled or archived project. Money already due to them is not touched, and the
+      // hourly time they worked until now becomes due.
+      let paid: Awaited<ReturnType<WorktimeService['paymentsOnStop']>> = [];
+      if (action === 'archive' || action === 'cancel') {
+        const working = await tx.stageAssignment.findMany({ where: { projectId, status: 'active' }, select: { id: true } });
+        paid = await this.worktime.paymentsOnStop(tx, working.map((row) => row.id), 'project_closed');
+        await tx.stageAssignment.updateMany({ where: { projectId, status: { in: ['invited', 'active'] } }, data: { status: 'revoked', revokedAt: new Date() } });
+      }
       await this.core.event(tx, projectId, userId, eventType, null, note ? { reason: note } : {});
+      return paid;
     });
+    await this.worktime.notifySettled(settled);
     return this.journey(userId, projectId);
   }
 
