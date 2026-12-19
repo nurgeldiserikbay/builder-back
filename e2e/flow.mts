@@ -49,16 +49,19 @@ async function agentDone(card: ReturnType<Page['locator']>) {
   await card.getByText('ИИ-агент работает').first().waitFor({ timeout: 30_000 });
   await card.getByText('ИИ-агент работает').first().waitFor({ state: 'detached', timeout: 600_000 });
 }
-/** The checks the panel shows as not passed: lines of the check list without the passed mark. */
+/**
+ * The checks the panel shows as not passed. The test-plan cases and the contract operations are left out: they only inform
+ * (see agent-loop.ts), and the scripted agent writes one fixed application, not the one these stages describe.
+ */
 async function failedChecksIn(card: ReturnType<Page['locator']>): Promise<string[]> {
-  const items = await card.locator('li').allInnerTexts();
-  return items.filter((item) => /не прошл|не запускал|ошибк/i.test(item)).map((item) => item.split('\n')[0]!.slice(0, 80));
+  const items = (await card.locator('li').allInnerTexts()).map((item) => item.replace(/\s+/g, ' ').trim());
+  return items.filter((item) => /^[✕–]/.test(item) && !/Кейсы плана проверки|Операции отвечают по контрактам/.test(item)).map((item) => item.slice(0, 80));
 }
 /** Saves the draft if asked and accepts the stage (the button reads «Принять этап», «Утвердить» or «Подтвердить»). */
 async function accept() {
   const save = page.getByRole('button', { name: 'Сохранить', exact: true });
   if (await save.count() && await save.first().isEnabled()) { await save.first().click(); await page.waitForTimeout(800); }
-  await page.getByRole('button', { name: /^(Принять этап|Утвердить|Подтвердить)$/ }).last().click();
+  await page.getByRole('button', { name: /^(Принять этап|Утвердить|Подтвердить|Да, это моя идея)$/ }).last().click();
   await page.getByText(/Этап принят|принят \(версия/).first().waitFor({ timeout: 20_000 });
 }
 
@@ -113,23 +116,29 @@ await step('Новый проект «Веб-приложение» через �
   projectUrl = page.url();
 });
 
-await step('Цель: «Разговор» и форма для приложения', async () => {
-  await stage('goal');
-  const text = await main().innerText();
-  const siteWords = ['сайт получится', 'посетитель должен сделать на сайте', 'Цель сайта — договорённость', 'заголовке сайта'].filter((words) => text.includes(words));
-  await page.getByRole('button', { name: '💬 Начать разговор' }).click();
-  await page.locator('#interview-text').waitFor();
-  for (const answer of ['Я, диспетчер и два мастера', 'Клиент оставляет заявку, диспетчер назначает мастера']) {
-    await page.fill('#interview-text', answer);
-    await page.getByRole('button', { name: 'Отправить', exact: true }).click();
-    await page.waitForTimeout(1200);
-  }
-  await page.getByRole('button', { name: 'Заполнить форму' }).click();
-  await page.waitForTimeout(1500);
-  const pressed = await page.locator('button[aria-pressed="true"]').filter({ hasText: 'Оставить заявку в приложении' }).count();
-  if (!pressed) throw new Error('после разговора главное действие не «Оставить заявку в приложении»');
+await step('Порядок этапов: история, идея, процесс — без «Цели сайта»', async () => {
+  // The route comes from the catalog, so a changed order fails here and not as a page that does not exist.
+  const response = await context.request.get(`${SITE}/api/v1/journey/catalog`);
+  if (!response.ok()) throw new Error(`каталог не ответил: ${response.status()}`);
+  const catalog = (await response.json() as { data: { projectTypes: Array<{ key: string; stages: Array<{ key: string }> }> } }).data;
+  const stages = catalog.projectTypes.find((type) => type.key === 'web_app')!.stages.map((item) => item.key);
+  if (stages.slice(0, 3).join(' → ') !== 'story → idea → process') throw new Error(`этапы приложения: ${stages.join(' → ')}`);
+});
+
+await step('История: рассказ из мастера уже на месте', async () => {
+  await stage('story');
+  await waitText('Мы заполнили черновик за вас');
+  await page.getByLabel('Суть в одном предложении').fill('Клиент оставляет заявку на ремонт техники, диспетчер назначает мастера.');
+  await page.getByLabel('Для кого это').fill('Жители Астаны, у которых сломалась бытовая техника');
+  await page.getByLabel('Какую задачу это решает').fill('Заявки теряются в звонках, и никто не видит, кто чем занят');
   await accept();
-  if (siteWords.length) throw new Error(`тексты про сайт у приложения: ${siteWords.join('; ')}`);
+});
+
+await step('Идея: разбор ИИ и принятие', async () => {
+  await stage('idea');
+  await page.getByRole('button', { name: /Пусть ИИ разберёт идею/ }).click();
+  await waitText(/ИИ подготовил версию/);
+  await accept();
 });
 
 await step('Процесс: «Разговор», черновик ИИ, ситуации, принятие', async () => {
@@ -162,6 +171,19 @@ await step('Процесс: «Разговор», черновик ИИ, сит�
   if (siteWords.length) throw new Error(`тексты про сайт у приложения: ${siteWords.join('; ')}`);
 });
 
+await step('Предложения и концепция: ИИ, решения владельца, принятие', async () => {
+  await stage('suggestions');
+  await page.getByRole('button', { name: /Пусть ИИ подберёт/ }).click();
+  await waitText(/ИИ подготовил версию/);
+  const later = main().locator('article').getByRole('button', { name: 'Потом', exact: true });
+  for (let i = 0; i < await later.count(); i += 1) await later.nth(i).click();
+  await accept();
+  await stage('concept');
+  await page.getByRole('button', { name: /Пусть ИИ подготовит мои части/ }).click();
+  await waitText(/ИИ подготовил версию/);
+  await accept();
+});
+
 await step('ТЗ: черновик ИИ и принятие', async () => {
   await stage('features');
   // The provider is overloaded twice (the platform retries once): the owner sees a plain message and can try again.
@@ -190,6 +212,8 @@ await step('Архитектура и пакет для разработки', a
   await stage('techplan');
   const techplan = await main().innerText();
   await accept();
+  // Contracts, the plan and the test plan open ready-made from the accepted stages.
+  for (const key of ['contracts', 'roadmap', 'testplan']) { await stage(key); await accept(); }
   await stage('handoff');
   await page.getByRole('button', { name: 'Собрать пакет' }).click();
   await waitText('⬇ Скачать пакет (.zip)');

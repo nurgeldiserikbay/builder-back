@@ -10,6 +10,7 @@
 // - Voice: /audio/transcriptions returns a fixed sentence.
 // Every request is logged to stdout as one line, so a failed run shows what the platform asked.
 import http from 'node:http';
+import { templateIdea } from '../src/journey/idea.js';
 import { templateProcess } from '../src/journey/process.js';
 import { templateFeatures, templateScreens } from '../src/journey/webapp.js';
 import type { Brief } from '../src/journey/artifacts.js';
@@ -75,6 +76,12 @@ function stageAnswer(name: string, system: string, user: Json, schema: Json): un
   const confirmedBrief = (inputs.goal ?? null) as Brief | null;
   switch (name) {
     case 'buildpath_brief': return brief(appGuidance);
+    case 'buildpath_idea': return {
+      ...templateIdea(confirmedBrief ?? brief(true), inputs.story as { problem?: string } | undefined),
+      segments: [{ key: 'seg1', name: 'Жители Астаны', need: 'Быстро починить технику без звонков' }], alternatives: [{ key: 'alt1', name: 'Звонок по объявлению', how: 'Ищут мастера сами', source: 'ai', confirmed: false }],
+      value: 'Заявка не теряется: клиент видит статус, диспетчер — кто свободен.', revenue: 'Плата за ремонт; диспетчер успевает больше заявок.',
+      metrics: [{ key: 'm1', text: '90% заявок закрыты в срок через 3 месяца' }],
+    };
     case 'buildpath_process': return user.instruction && user.currentDraft ? changedProcess(user.currentDraft as Json) : templateProcess('web_app', confirmedBrief ?? brief(true));
     // Feature suggestions: two from the catalog with the wrong «support» (the platform corrects it) and one of its own.
     case 'buildpath_suggestions': return { items: [

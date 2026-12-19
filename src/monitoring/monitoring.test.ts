@@ -79,9 +79,13 @@ describe('site monitoring (database)', async () => {
       assert.equal(incidents[0]!.cause, 'TIMEOUT');
       assert.equal(incidents[0]!.endedAt?.toISOString(), minutes(90).toISOString());
 
-      const status = (await monitoring.status(owner.id, project.id)).data!;
+      const status = (await monitoring.status(owner.id, project.id, minutes(100))).data!;
       assert.equal(status.status, 'up');
       assert.equal(status.incidents.length, 1);
+      // An outage is shown for 30 days after it ended, the last moment included.
+      const month = 30 * 24 * 60;
+      assert.equal((await monitoring.status(owner.id, project.id, minutes(90 + month))).data!.incidents.length, 1);
+      assert.equal((await monitoring.status(owner.id, project.id, minutes(91 + month))).data!.incidents.length, 0);
 
       // Weekly report: the first Monday only marks the week; the next one sends; a second run that week sends nothing.
       const monday = new Date('2026-11-16T05:00:00Z'); // 10:00 in Almaty

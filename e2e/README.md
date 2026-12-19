@@ -5,11 +5,12 @@ needs no keys and no quota:
 
 1. sign-up and the confirmation e-mail;
 2. a new «Веб-приложение» project through the wizard;
-3. the goal by «Разговор» (the main action must come out as «Оставить заявку в приложении»);
+3. the route in the catalog's order: the story carried over from the wizard, then the idea review by AI;
 4. the process by «Разговор», with one answer by voice, the situations and acceptance;
-5. the ТЗ by AI, with the provider overloaded twice first (the owner must see a plain message and be able to retry);
-6. the screens by AI, the architecture and the development package;
-7. the AI agent writes the application, and all seven platform checks pass; the preview opens;
+5. the suggested functions with the owner's decisions and the concept, then the ТЗ by AI, with the provider overloaded twice first (the owner must see a plain message and be able to retry);
+6. the screens by AI, the architecture, contracts, plan, test plan and the development package;
+7. the AI agent writes the application, and the platform checks that decide pass (the scripted application does not follow
+   the project's contracts and test-plan cases, so those two informative checks are not looked at); the preview opens;
 8. an owner's change through the agent, visible in the preview;
 9. with `E2E_SSH_REPO`: an own git server by SSH, the push of the agent's branch, a change «from the repository» while the
    main branch is still empty (a plain message is expected), and «Запуск у вас» against the application built from the
@@ -20,6 +21,10 @@ for a site): the wording comes from `stageFor`, `guideFor` and `codeHostingCard`
 
 Each step prints one line. A failed step stops the run and saves a screenshot and the page text in `e2e/out/`, with
 `results.json` for the whole run.
+
+`e2e/wizard.mts` (`npm run e2e:wizard`) walks only the «Новый проект» wizard and needs no AI: a denied need does not pick the
+type, a slow or failed recommendation never leaves an old type chosen, a reload keeps everything, the plan limit is told
+before the work, a refusal is shown on screen, another account sees no draft, and the home page fits 320–412 px.
 
 ## What stands in for what
 

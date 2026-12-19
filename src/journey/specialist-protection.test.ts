@@ -106,6 +106,7 @@ describe('specialist protection (database)', async () => {
   });
 
   it('opens the stage only after the terms are accepted, again after they change, and marks downloads', { skip }, async () => {
+    process.env.UPLOAD_MALWARE_SCAN = 'disabled'; // access is tested here, not the scanner
     delete process.env.RESEND_API_KEY; delete process.env.BREVO_API_KEY;
     const billing = new BillingService(prisma!);
     const core = new JourneyCore(prisma!, billing);

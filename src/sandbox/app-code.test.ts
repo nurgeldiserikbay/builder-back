@@ -125,7 +125,7 @@ describe('AI-written business rules: code policy', () => {
     const dir = mkdtempSync(join(tmpdir(), 'rules-'));
     try {
       for (const file of files) { mkdirSync(dirname(join(dir, file.path)), { recursive: true }); writeFileSync(join(dir, file.path), file.content); }
-      const output = execFileSync(process.execPath, ['--test'], { cwd: dir, env: { PATH: process.env.PATH ?? '' }, encoding: 'utf8', timeout: 60_000 });
+      const output = execFileSync(process.execPath, ['--test', '--test-reporter=tap'], { cwd: dir, env: { PATH: process.env.PATH ?? '' }, encoding: 'utf8', timeout: 60_000 });
       assert.match(output, /# fail 0/);
       assert.match(output, /sees only own requests/);
     } finally { rmSync(dir, { recursive: true, force: true }); }

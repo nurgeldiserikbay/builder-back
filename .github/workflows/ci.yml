@@ -15,6 +15,17 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Without a database every «(database)» test is skipped, so a broken one goes unnoticed.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: buildpath
+          POSTGRES_PASSWORD: buildpath
+          POSTGRES_DB: buildpath
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U buildpath" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DATABASE_URL: postgresql://buildpath:buildpath@localhost:5432/buildpath?schema=public
     steps:
@@ -22,9 +33,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+      - run: npm ci
       - run: npm run build
-      - run: npm test
+      - run: npm run db:migrate:deploy
+      # One file at a time: the tests share the database, and workers of one file would pick up jobs of another.
+      - run: npm test -- --test-concurrency=1
       - run: npm run i18n:check
       - run: npm run db:validate
         env:

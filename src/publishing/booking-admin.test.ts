@@ -61,8 +61,9 @@ describe('booking administration (database)', async () => {
   }
 
   /** Tomorrow at a local hour, in the site's zone. */
-  const tomorrowAt = (hour: number) => {
-    const day = localDay(new Date(Date.now() + 86_400_000), 'Asia/Almaty');
+  // Two days ahead: the site asks for 12 hours' notice, so in the evening tomorrow morning is already too soon.
+  const aheadAt = (hour: number) => {
+    const day = localDay(new Date(Date.now() + 2 * 86_400_000), 'Asia/Almaty');
     return { day, at: zonedTime(day, hour * 60, 'Asia/Almaty') };
   };
   const free = async (site: { publicationId: string; projectId: string }, day: string, master: string | null) => {
@@ -74,7 +75,7 @@ describe('booking administration (database)', async () => {
   it('closed time disappears from the site at once and comes back when reopened; bookings in it are reported', { skip }, async () => {
     const { owner, project, site } = await liveSite();
     const admin = new BookingAdminService(prisma!);
-    const { day, at } = tomorrowAt(10);
+    const { day, at } = aheadAt(10);
     const booked = await createBooking(prisma!, site, config, { service: 0, master: 'm1', start: at, name: 'Ерлан', phone: '+77000000000', comment: null, email: null }, 'ip');
     assert.ok(booked.ok);
     // Айгерим is off from 09:00 to 13:00: her 10:00 client is returned, Дана keeps her morning.
@@ -102,7 +103,7 @@ describe('booking administration (database)', async () => {
     const slots = (await admin.slots(owner.id, project.id, { service: 'Стрижка', master: 'm2', day: today })).data.slots;
     const hour = Number(localClock(soon, 'Asia/Almaty').slice(0, 2));
     if (hour >= 9 && hour < 20) assert.ok(slots.some((slot) => new Date(slot.startsAt).getTime() === soon.getTime()));
-    const { at } = tomorrowAt(15);
+    const { at } = aheadAt(15);
     const added = await admin.addBooking(owner.id, project.id, { service: 'Стрижка', master: 'm2', start: at.toISOString(), name: 'Гульнара', phone: '+7 701 111 22 33' });
     const row = await prisma!.booking.findUniqueOrThrow({ where: { id: added.data.id } });
     assert.deepEqual([row.source, row.masterKey, row.telegramStatus, row.reminderStatus], ['owner', 'm2', 'skipped', null]);
@@ -115,7 +116,7 @@ describe('booking administration (database)', async () => {
     delete process.env.RESEND_API_KEY; delete process.env.BREVO_API_KEY;
     const { owner, project, site } = await liveSite();
     const publishing = new PublishingService(prisma!, new BillingService(prisma!));
-    const { at } = tomorrowAt(11);
+    const { at } = aheadAt(11);
     const booked = await createBooking(prisma!, site, config, { service: 0, master: 'any', start: at, name: 'Ерлан', phone: '+77000000000', comment: null, email: null }, 'ip');
     assert.ok(booked.ok);
     await prisma!.booking.update({ where: { id: booked.id }, data: { clientEmail: 'erlan@example.com', reminderStatus: 'pending', reminderAt: new Date() } });
