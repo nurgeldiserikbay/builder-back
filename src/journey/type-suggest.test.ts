@@ -37,6 +37,28 @@ describe('«Расскажите о своём деле»: picking the project t
     assert.deepEqual(hintAnswers('Ремонт квартир под ключ'), {});
   });
 
+  it('a denied or contradictory need stays an open question', () => {
+    const salon = hintAnswers('Салон красоты в Алматы. Нужна запись к мастеру и магазин косметики, без личного кабинета');
+    assert.deepEqual(salon, { appointments: true, products: true });
+    assert.deepEqual(suggestType(salon), { missing: ['accounts'] });
+    for (const text of [
+      'Мастер по ремонту, без записи', 'Мы не продаём товары', 'Личный кабинет не нужен', 'Не нужен личный кабинет', 'Без онлайн-записи',
+      'Без записи, личного кабинета', 'Жеке кабинет керек емес', 'Жеке кабинетсіз', "We don't sell anything", 'Without a client login', 'Салон красоты без записи',
+    ]) assert.deepEqual(hintAnswers(text), {}, text);
+  });
+
+  it('a «не» about something else does not cancel a need', () => {
+    assert.deepEqual(hintAnswers('Не только запись к врачу'), { appointments: true });
+    assert.deepEqual(hintAnswers('Клиенты не могут записаться сами'), { appointments: true });
+    assert.deepEqual(hintAnswers('Нужна запись, но кабинет не нужен'), { appointments: true });
+  });
+
+  it('understands Kazakh', () => {
+    assert.deepEqual(hintAnswers('Онлайн жазылу қажет'), { appointments: true });
+    assert.deepEqual(hintAnswers('Гүл дүкені, тауарларды сатамыз'), { products: true });
+    assert.deepEqual(hintAnswers('Жеке кабинет керек'), { accounts: true });
+  });
+
   it('answers are read leniently and unknown values are ignored', () => {
     assert.deepEqual(parseAnswers({ appointments: 'yes', products: false, accounts: 'maybe', size: 'huge' }), { appointments: true, products: false });
     assert.deepEqual(parseAnswers(null), {});

@@ -84,6 +84,7 @@ describe('specialist access scope (database)', async () => {
   });
 
   it('shows the specialist and their AI only what the owner allowed', { skip }, async () => {
+    process.env.UPLOAD_MALWARE_SCAN = 'disabled'; // access is tested here, not the scanner
     delete process.env.RESEND_API_KEY; delete process.env.BREVO_API_KEY;
     const billing = new BillingService(prisma!);
     const core = new JourneyCore(prisma!, billing);

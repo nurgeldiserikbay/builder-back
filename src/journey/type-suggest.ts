@@ -4,7 +4,7 @@
 // confirms them.
 import type { ProjectTypeKey } from './catalog.js';
 
-export const TYPE_QUESTIONS_VERSION = '1.0.0';
+export const TYPE_QUESTIONS_VERSION = '1.1.0';
 
 export type TypeAnswers = { appointments?: boolean; products?: boolean; accounts?: boolean; size?: 'one' | 'few' | 'many' };
 export type TypeQuestionKey = keyof TypeAnswers;
@@ -55,16 +55,39 @@ const REASONS: Record<ProjectTypeKey, string> = {
   multipage: 'Информации много: отдельные страницы для услуг и направлений удобнее, чем одна длинная.',
 };
 
-// Words that hint an answer. Only hints: the owner sees the answers pre-selected and can change them.
+// Words that hint an answer (Russian, Kazakh, English). Only hints: the owner sees the answers pre-selected and can change
+// them. «Мастер» alone says nothing about appointments: a repairman who comes by request is a master too.
 const HINTS: Array<{ key: Exclude<TypeQuestionKey, 'size'>; words: RegExp }> = [
-  { key: 'appointments', words: /запис|приём|прием|мастер|маникюр|барбер|стрижк|салон|массаж|тренер|репетитор|урок|консультац|сеанс|appointment|booking|book a|salon|barber|massage|tutor|lesson/i },
-  { key: 'products', words: /продаю|продаём|продаем|продажа|товар|магазин|торт|выпечк|одежд|цвет[ыо]|букет|доставк|заказ[а-я]* (?:торт|товар|цвет)|shop|store|sell|products?\b|cakes?|clothes|flowers/i },
-  { key: 'accounts', words: /личн[а-я]* кабинет|учёт|учет|crm|вход для|логин|сотрудник[иа]? (?:вед|заполн|отмеча)|ученик[иа]? (?:вход|смотр)|account|dashboard|portal|log in|login/i },
+  { key: 'appointments', words: /запис|приём|прием|маникюр|барбер|стрижк|салон|массаж|тренер|репетитор|урок|консультац|сеанс|жазыл|шаштараз|appointment|booking|book a|salon|barber|massage|tutor|lesson/gi },
+  { key: 'products', words: /продаю|продаём|продаем|продажа|товар|магазин|торт|выпечк|одежд|цвет[ыо]|букет|доставк|заказ[а-я]* (?:торт|товар|цвет)|дүкен|тауар|сатамын|сатамыз|shop|store|sell|products?\b|cakes?|clothes|flowers/gi },
+  { key: 'accounts', words: /личн[а-я]* кабинет|жеке кабинет|учёт|учет|crm|вход для|логин|сотрудник[иа]? (?:вед|заполн|отмеча)|ученик[иа]? (?:вход|смотр)|account|dashboard|portal|log in|login/gi },
 ];
 
+// «без личного кабинета», «не продаём», «не нужна онлайн-запись», "without a shop", "don't sell". «Не только запись» is a yes.
+const NOT_BEFORE = /(?:^|[\s(«"])(?:(?:без|without|no)\s+(?:[\p{L}-]+\s+){0,2}|(?:не|not|don['’]t)\s+(?:(?:нуж|треб|надо|хо[тч]|планир|буд|need|want|plan)\p{L}*\s+(?:[\p{L}-]+\s+){0,2})?)[\p{L}-]*$/iu;
+// «личный кабинет не нужен», «записи нет», «жазылу керек емес», «кабинетсіз», "booking is not needed".
+const NOT_AFTER = /^(?:\p{L}*(?:сыз|сіз)(?!\p{L})|\p{L}*(?:\s+[\p{L}-]+){0,2}?\s+(?:не\s+(?:нуж|треб|надо)|нет(?!\p{L})|керек\s+емес|қажет\s+емес|жоқ|(?:is\s+|are\s+)?not\s+(?:need|requir)))/iu;
+/** «Без записи, личного кабинета»: a short part right after a «без …» part continues the list. */
+const continuesList = (previous: string | undefined, part: string) => Boolean(previous && /(?:^|\s)(?:без|without)\s/i.test(previous) && part.trim().split(/\s+/).length <= 3);
+
+/**
+ * Answers the description speaks for. A need the owner denies, or mentions both ways, stays an open question: a wrong
+ * pre-selected «yes» would lead to another kind of project.
+ */
 export function hintAnswers(description: string): TypeAnswers {
   const out: TypeAnswers = {};
-  for (const hint of HINTS) if (hint.words.test(description)) out[hint.key] = true;
+  const parts = description.split(/[.,;:!?\n]+|\s(?:но|а|but)\s/i);
+  for (const hint of HINTS) {
+    let yes = false;
+    let no = false;
+    parts.forEach((part, index) => {
+      for (const match of part.matchAll(hint.words)) {
+        const denied = NOT_BEFORE.test(part.slice(0, match.index)) || NOT_AFTER.test(part.slice(match.index + match[0].length)) || continuesList(parts[index - 1], part);
+        if (denied) no = true; else yes = true;
+      }
+    });
+    if (yes && !no) out[hint.key] = true;
+  }
   return out;
 }
 

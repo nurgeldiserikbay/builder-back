@@ -179,13 +179,13 @@ export class MonitoringService implements OnApplicationBootstrap, OnApplicationS
   }
 
   /** Owner's view: last check and recent outages, plus the weekly report switch. Members of the project only. */
-  async status(userId: string, projectId: string) {
+  async status(userId: string, projectId: string, now = new Date()) {
     if (!isUuid(projectId)) throw new NotFoundException('PROJECT_NOT_FOUND');
     const member = await this.prisma.projectMember.findFirst({ where: { projectId, userId, status: 'active' }, select: { role: true } });
     if (!member) throw new NotFoundException('PROJECT_NOT_FOUND');
     const site = await this.prisma.sitePublication.findUnique({ where: { projectId }, select: { id: true, status: true, monitorStatus: true, monitorCheckedAt: true, monitorDownSince: true, monitorLastMs: true, monitorLastError: true, weeklyReport: true, liveCheck: true } });
     if (!site || site.status !== 'live') return { data: null };
-    const since = new Date(Date.now() - 30 * 86_400_000);
+    const since = new Date(now.getTime() - 30 * 86_400_000);
     const incidents = await this.prisma.siteIncident.findMany({ where: { publicationId: site.id, OR: [{ endedAt: null }, { endedAt: { gte: since } }] }, orderBy: { startedAt: 'desc' }, take: 20, select: { startedAt: true, endedAt: true, cause: true } });
     return {
       data: {

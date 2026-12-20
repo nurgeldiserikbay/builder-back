@@ -87,7 +87,7 @@ describe('starter code of a web application', () => {
     const dir = mkdtempSync(join(tmpdir(), 'starter-'));
     try {
       for (const file of starter().code.files) { mkdirSync(dirname(join(dir, file.path)), { recursive: true }); writeFileSync(join(dir, file.path), file.content); }
-      const output = execFileSync(process.execPath, ['--test'], { cwd: dir, env: { PATH: process.env.PATH ?? '' }, encoding: 'utf8', timeout: 60_000 });
+      const output = execFileSync(process.execPath, ['--test', '--test-reporter=tap'], { cwd: dir, env: { PATH: process.env.PATH ?? '' }, encoding: 'utf8', timeout: 60_000 });
       assert.match(output, /# fail 0/);
       assert.match(output, /has no access|# pass/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
