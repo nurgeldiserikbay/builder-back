@@ -25,6 +25,7 @@
     "i18n:check": "node scripts/i18n-check.mjs",
     "e2e": "tsx e2e/flow.mts",
     "e2e:wizard": "tsx e2e/wizard.mts",
+    "e2e:booking": "tsx e2e/booking.mts",
     "e2e:services": "tsx e2e/mock-ai.mts & tsx e2e/local-sandbox.mts & wait"
   },
   "dependencies": {

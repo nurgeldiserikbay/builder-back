@@ -1,3 +1,4 @@
+import { QuickStartService } from './quick-start.service.js';
 import { BacklogService } from './backlog.service.js';
 import { RoadmapProgressService } from './roadmap-progress.service.js';
 import { CommentsService } from './comments.service.js';
@@ -67,7 +68,7 @@ function uuid(value: string, code: string): string {
 @Controller()
 @UseGuards(AuthGuard)
 export class JourneyController {
-  constructor(private readonly journey: JourneyService, private readonly specialists: SpecialistsService, private readonly worktime: WorktimeService, private readonly specialistCatalog: CatalogService, private readonly comments: CommentsService, private readonly review: StageReviewService, private readonly proposals: ChangeProposalsService, private readonly playbooks: PlaybooksService, private readonly interviews: InterviewService, private readonly roadmap: RoadmapProgressService, private readonly backlog: BacklogService) {}
+  constructor(private readonly quickStart: QuickStartService, private readonly journey: JourneyService, private readonly specialists: SpecialistsService, private readonly worktime: WorktimeService, private readonly specialistCatalog: CatalogService, private readonly comments: CommentsService, private readonly review: StageReviewService, private readonly proposals: ChangeProposalsService, private readonly playbooks: PlaybooksService, private readonly interviews: InterviewService, private readonly roadmap: RoadmapProgressService, private readonly backlog: BacklogService) {}
 
   @Get('projects/:projectId/stages/:stageKey/comments')
   listComments(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Param('stageKey') key: string) {
@@ -573,6 +574,45 @@ export class JourneyController {
   skip(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Param('stageKey') key: string, @Body() raw: unknown) {
     const reason = text(body(raw ?? {}, ['reason']).reason, 'reason', 10, 500, false)!;
     return this.journey.skip(request.user.id, projectId, stageKey(key), reason);
+  }
+
+  // The short path of a booking site: the owner's facts, a trial booking and putting the site together.
+  @Get('projects/:projectId/quick-start')
+  quickStartView(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string) {
+    return this.quickStart.view(request.user.id, projectId);
+  }
+
+  @Put('projects/:projectId/quick-start')
+  quickStartSave(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Body() raw: unknown) {
+    return this.quickStart.save(request.user.id, projectId, body(raw ?? {}, ['businessName', 'whatYouDo', 'audience', 'city', 'phone', 'services', 'week', 'timezone', 'cancel']));
+  }
+
+  @Get('projects/:projectId/quick-start/preview')
+  quickStartPreview(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string) {
+    return this.quickStart.preview(request.user.id, projectId);
+  }
+
+  @Get('projects/:projectId/quick-start/slots')
+  quickStartSlots(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Query('service') service?: string, @Query('day') day?: string) {
+    return this.quickStart.slots(request.user.id, projectId, text(service, 'service', 1, 80)!, typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null);
+  }
+
+  @Post('projects/:projectId/quick-start/trials')
+  quickStartBook(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Body() raw: unknown) {
+    const input = body(raw ?? {}, ['service', 'start']);
+    return this.quickStart.book(request.user.id, projectId, text(input.service, 'service', 1, 80)!, text(input.start, 'start', 10, 40)!);
+  }
+
+  @Post('projects/:projectId/quick-start/trials/:trialId/cancel')
+  @HttpCode(200)
+  quickStartCancel(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Param('trialId') trialId: string) {
+    return this.quickStart.cancel(request.user.id, projectId, uuid(trialId, 'BOOKING_NOT_FOUND'));
+  }
+
+  @Post('projects/:projectId/quick-start/assemble')
+  @HttpCode(200)
+  quickStartAssemble(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string) {
+    return this.quickStart.assemble(request.user.id, projectId);
   }
 
   @Post('projects/:projectId/build')

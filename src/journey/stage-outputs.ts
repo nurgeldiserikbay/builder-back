@@ -26,6 +26,8 @@ interface OutputItem<T> { key: string; text: () => string; level: OutputLevel; m
 export interface OutputContext { features?: AppFeatures | null; design?: ArchitectureDesign | null; contracts?: Contracts | null }
 
 const PLACEHOLDER = /\[[^\]]{1,80}\]/;
+/** Looks into the texts themselves: in JSON a short list («[{…}]») would read as a placeholder. */
+const hasPlaceholder = (value: unknown): boolean => (typeof value === 'string' ? PLACEHOLDER.test(value) : Boolean(value) && typeof value === 'object' && Object.values(value as object).some(hasPlaceholder));
 const filled = (value: string | null | undefined) => Boolean(value?.trim());
 
 const story: OutputItem<Story>[] = [
@@ -100,7 +102,7 @@ const paths: OutputItem<CustomerPaths>[] = [
 
 const content: OutputItem<ContentArtifact>[] = [
   { key: 'blocks', level: 'required', text: () => tr('Первый экран и контакты — без них сайт не собрать'), met: (c) => c.sections.some((section) => section.type === 'hero') && c.sections.some((section) => section.type === 'contacts') },
-  { key: 'placeholders', level: 'required', text: () => tr('Нет мест в квадратных скобках — на сайт попадёт только настоящий текст'), met: (c) => !c.sections.some((section) => PLACEHOLDER.test(JSON.stringify(section))) },
+  { key: 'placeholders', level: 'required', text: () => tr('Нет мест в квадратных скобках — на сайт попадёт только настоящий текст'), met: (c) => !c.sections.some((section) => hasPlaceholder(section)) },
   { key: 'seo', level: 'required', text: () => tr('Заголовок для поисковиков'), met: (c) => filled(c.seo.title) },
   { key: 'seoDescription', level: 'recommended', text: () => tr('Описание для поисковиков'), met: (c) => filled(c.seo.description) },
 ];
