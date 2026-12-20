@@ -359,6 +359,8 @@ model Project {
   startStageKey    String?          @map("start_stage_key") @db.VarChar(40)
   /// Quality profile chosen for this project (its active version judges builds and site checks); null = the default profile.
   qualityProfileKey String?         @map("quality_profile_key") @db.VarChar(80)
+  /// The short path of a booking site: the owner's facts and trial bookings (journey/quick-start.ts).
+  quickStart        Json?           @map("quick_start")
   stages           ProjectStage[]
   stageVersions    StageArtifactVersion[]
   stageInstructions StageInstruction[]

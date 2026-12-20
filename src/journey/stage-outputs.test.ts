@@ -31,6 +31,9 @@ describe('stage hand-over lists', () => {
     assert.deepEqual(missing('process', { ...process, actors: process.actors.filter((actor) => actor.kind === 'client') }), ['actors']);
     assert.deepEqual(missing('catalog', { products: [{ key: 'p', name: 'Торт', description: '', price: 0, unit: null, available: true, imageId: null }], delivery: [], payment: { onDelivery: false, transfer: false, transferNote: '' }, minOrder: null }), ['products', 'payment']);
     assert.deepEqual(missing('content', { sections: [{ key: 'h', type: 'hero', title: 'Торты [город]', text: '', items: [], buttonLabel: 'Заказать', imageId: null }], seo: { title: '', description: '' } }), ['blocks', 'placeholders', 'seo']);
+    // One short service: its list in JSON looks like «[…]», the texts themselves have nothing left to fill in.
+    const oneService = { key: 's', type: 'services', title: 'Услуги', text: '', items: [{ title: 'Стрижка — 5 000 ₸', text: '' }], buttonLabel: null, imageId: null };
+    assert.ok(!missing('content', { sections: [oneService], seo: { title: 'Айна', description: '' } }).includes('placeholders'));
     // Recommended items are listed but never required.
     const items = stageOutputs('offer', { services: [{ name: 'Торт', description: '', price: null }], hours: null });
     assert.deepEqual(items.map((item) => [item.key, item.level, item.met]), [['services', 'required', true], ['prices', 'recommended', false]]);

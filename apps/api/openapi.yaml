@@ -5588,6 +5588,212 @@ paths:
       responses:
         '200': { description: 'html, screen, versionNumber, screens[] (key, title)' }
         '404': { description: PREVIEW_NOT_AVAILABLE }
+  /projects/{projectId}/quick-start:
+    get:
+      tags: [Journey]
+      operationId: getQuickStart
+      summary: The short path of a booking site
+      description: 'Owner facts, what is missing, trial bookings, the choices the platform makes and the stages left. state: draft — facts are kept here; in_stages — a stage already holds them; assembled — all stages but the site are done. Booking projects and their members only.'
+      x-implementation-status: implemented
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object, additionalProperties: true }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [Journey]
+      operationId: saveQuickStart
+      summary: Save the owner facts of the short path
+      description: 'Unfinished facts are accepted; 409 QUICK_START_IN_STAGES once a stage holds them.'
+      x-implementation-status: implemented
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [services, week, timezone]
+              properties:
+                businessName: { type: string, maxLength: 80 }
+                whatYouDo: { type: string, maxLength: 400 }
+                audience: { type: string, maxLength: 300 }
+                city: { type: [string, 'null'], maxLength: 80 }
+                phone: { type: [string, 'null'], maxLength: 30 }
+                services: { type: array, maxItems: 12, items: { type: object, required: [name, minutes], properties: { name: { type: string, maxLength: 80 }, price: { type: [integer, 'null'] }, minutes: { type: integer } } } }
+                week: { type: array, minItems: 7, maxItems: 7, items: { type: [object, 'null'] } }
+                timezone: { type: string }
+                cancel: { type: [string, 'null'], enum: [hours_24, hours_3, anytime, null] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object, additionalProperties: true }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /projects/{projectId}/quick-start/preview:
+    get:
+      tags: [Journey]
+      operationId: previewQuickStart
+      summary: The page a client would see
+      description: 'Rendered from the facts (or from the stages that hold them); a draft, never published.'
+      x-implementation-status: implemented
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object, additionalProperties: true }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /projects/{projectId}/quick-start/slots:
+    get:
+      tags: [Journey]
+      operationId: listQuickStartSlots
+      summary: Free days and times for a trial booking
+      description: 'The same slot rules as on a published site; trial bookings take their time.'
+      x-implementation-status: implemented
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - { name: service, in: query, required: true, schema: { type: string, maxLength: 80 } }
+        - { name: day, in: query, required: false, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object, additionalProperties: true }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /projects/{projectId}/quick-start/trials:
+    post:
+      tags: [Journey]
+      operationId: createTrialBooking
+      summary: Make a trial booking
+      description: 'Kept on the short path only. 409 BOOKING_SLOT_TAKEN when the time is gone.'
+      x-implementation-status: implemented
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [service, start]
+              properties:
+                service: { type: string, maxLength: 80 }
+                start: { type: string, format: date-time }
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object, additionalProperties: true }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /projects/{projectId}/quick-start/trials/{trialId}/cancel:
+    post:
+      tags: [Journey]
+      operationId: cancelTrialBooking
+      summary: Cancel a trial booking
+      description: 'The time is free again.'
+      x-implementation-status: implemented
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - { name: trialId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object, additionalProperties: true }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /projects/{projectId}/quick-start/assemble:
+    post:
+      tags: [Journey]
+      operationId: assembleQuickStart
+      summary: Fill and accept the stages from the facts and build the site
+      description: 'Uses the same saving, quality review and acceptance as by hand; no AI. The built site is not accepted and nothing is published. stopped names the stage that could not be accepted; calling again goes on from it.'
+      x-implementation-status: implemented
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: object, additionalProperties: true }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /projects/{projectId}/build:
     post:
       tags: [Journey]

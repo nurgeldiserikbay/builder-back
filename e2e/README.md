@@ -26,6 +26,10 @@ Each step prints one line. A failed step stops the run and saves a screenshot an
 type, a slow or failed recommendation never leaves an old type chosen, a reload keeps everything, the plan limit is told
 before the work, a refusal is shown on screen, another account sees no draft, and the home page fits 320–412 px.
 
+`e2e/booking.mts` (`npm run e2e:booking`) walks the short path of a booking site on a phone, without AI: the first service is
+asked for on the first screen, a trial booking takes its time and cancelling gives it back, a reload and a lost connection
+lose nothing, and the built site waits for the owner's acceptance.
+
 ## What stands in for what
 
 | Real service | In the run |
